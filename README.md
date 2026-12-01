@@ -176,9 +176,9 @@ about five minutes the first time.
 2. Download Argus by pasting this line and pressing Enter:
 
    ```
-   git clone https://github.com/tricia-ships-it/vapt-tracker.git
+   git clone https://github.com/tricia-ships-it/argus.git
    ```
-3. Open the new `vapt-tracker` folder, then open the `windows` folder inside it.
+3. Open the new `argus` folder, then open the `windows` folder inside it.
 4. Double-click **`Add Argus icon.cmd`**. This puts an **Argus** icon on your
    Desktop and in your Start menu. It also tells you how to pin Argus to your
    taskbar if you want it there.
@@ -207,15 +207,15 @@ these one at a time.
 2. Download Argus:
 
    ```powershell
-   git clone https://github.com/tricia-ships-it/vapt-tracker.git
+   git clone https://github.com/tricia-ships-it/argus.git
    ```
 
    This copies the whole project from GitHub into a new folder called
-   `vapt-tracker` inside your home folder.
+   `argus` inside your home folder.
 3. Go into the app folder:
 
    ```powershell
-   cd vapt-tracker\app
+   cd argus\app
    ```
 
    The app itself lives in the `app` folder. Everything below is run from here.
@@ -274,7 +274,7 @@ To start it again another day, you do not repeat all of that. Open PowerShell
 and run only these three:
 
 ```powershell
-cd $env:USERPROFILE\vapt-tracker\app
+cd $env:USERPROFILE\argus\app
 .\venv\Scripts\Activate.ps1
 python app.py --host 127.0.0.1 --port 8080
 ```
@@ -284,8 +284,8 @@ python app.py --host 127.0.0.1 --port 8080
 Open a terminal and run these lines one at a time:
 
 ```bash
-git clone https://github.com/tricia-ships-it/vapt-tracker.git
-cd vapt-tracker/app
+git clone https://github.com/tricia-ships-it/argus.git
+cd argus/app
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
@@ -321,8 +321,8 @@ If you want to work on Argus itself:
 
 ```bash
 # Download and enter the repo
-git clone https://github.com/tricia-ships-it/vapt-tracker.git
-cd vapt-tracker/app
+git clone https://github.com/tricia-ships-it/argus.git
+cd argus/app
 
 # Install dependencies and run the dev server
 pip install -r requirements.txt
