@@ -30,6 +30,13 @@ FRAMEWORKS = [
      "desc": "EU data-protection 'security of processing' obligations."},
     {"id": "hipaa", "name": "HIPAA Security Rule",
      "desc": "US healthcare technical safeguards (45 CFR §164.312)."},
+    {"id": "ghana", "name": "Ghana Cybersecurity (Act 1038 / CII Directive)",
+     "desc": "Ghana's Cybersecurity Act 2020 (Act 1038) and the Cyber Security "
+             "Authority Directive for Critical Information Infrastructure, with "
+             "the Data Protection Act 2012 (Act 843) security duties."},
+    {"id": "kenya", "name": "Kenya DPA 2019 / Cybercrimes Act 2018",
+     "desc": "Kenya's Data Protection Act 2019 (Act 24 of 2019) security "
+             "safeguards and the Computer Misuse and Cybercrimes Act 2018."},
 ]
 FRAMEWORK_BY_ID = {f["id"]: f for f in FRAMEWORKS}
 DEFAULT_ENABLED = ["iso27001", "pci"]
@@ -49,6 +56,8 @@ CATEGORIES = [
             "nist80053": [("SC-8", "Transmission confidentiality & integrity")],
             "gdpr": [("Art. 32(1)(a)", "Encryption of personal data")],
             "hipaa": [("§164.312(e)", "Transmission security")],
+            "ghana": [("Act 843 s.28", "Security measures for personal data")],
+            "kenya": [("DPA 2019 s.41", "Security safeguards (technical measures)")],
         }},
     {   # technical vulnerabilities / patching / outdated software
         "pattern": r"\b(cve-|outdated|version|unpatched|eol|end of life|bluekeep|eternalblue|smbv1|legacy)\b",
@@ -61,6 +70,9 @@ CATEGORIES = [
             "nist80053": [("RA-5", "Vulnerability monitoring & scanning")],
             "gdpr": [("Art. 32(1)(d)", "Regular testing of security measures")],
             "hipaa": [("§164.308(a)(1)", "Security management / risk")],
+            "ghana": [("CII Directive 5.2", "Risk assessment, maintenance & software updates"),
+                      ("CII Directive 5.3", "Vulnerability disclosure within 72 hours")],
+            "kenya": [("DPA 2019 s.41", "Appropriate technical & organisational measures")],
         }},
     {   # secure configuration / hardening
         "pattern": r"\b(header|hsts|x-frame|content-security|cookie|signing|nla|directory listing|"
@@ -74,6 +86,8 @@ CATEGORIES = [
             "nist80053": [("CM-6", "Configuration settings")],
             "gdpr": [("Art. 32(1)(b)", "Ensure confidentiality, integrity, availability")],
             "hipaa": [("§164.308(a)(5)", "Security awareness & procedures")],
+            "ghana": [("CII Directive 5.2", "Baseline cybersecurity measures")],
+            "kenya": [("DPA 2019 s.41", "Security safeguards (secure configuration)")],
         }},
     {   # network exposure / segmentation / open services
         "pattern": r"\b(exposed|open service|open port|reachable|segment|rdp|smb|redis|mongodb|"
@@ -87,6 +101,9 @@ CATEGORIES = [
             "nist80053": [("SC-7", "Boundary protection")],
             "gdpr": [("Art. 32(1)(b)", "Ensure confidentiality, integrity, availability")],
             "hipaa": [("§164.312(a)(1)", "Access control")],
+            "ghana": [("CII Directive 5.2", "Control and manage access to CII; third-party risk")],
+            "kenya": [("DPA 2019 s.41", "Security safeguards"),
+                      ("Cybercrimes Act 2018 s.14", "Protection against unauthorised access")],
         }},
     {   # cleartext / insecure transfer protocols
         "pattern": r"\b(telnet|ftp|cleartext|plaintext|unencrypted|vnc|http method|http trace)\b",
@@ -99,6 +116,8 @@ CATEGORIES = [
             "nist80053": [("SC-8", "Transmission confidentiality & integrity")],
             "gdpr": [("Art. 32(1)(a)", "Encryption of personal data")],
             "hipaa": [("§164.312(e)", "Transmission security")],
+            "ghana": [("Act 843 s.28", "Secure integrity & confidentiality in transfer")],
+            "kenya": [("DPA 2019 s.41", "Security safeguards (data in transit)")],
         }},
     {   # authentication / access
         "pattern": r"\b(authentication|nla|network level authentication|credential|anonymous|null session|"
@@ -112,6 +131,8 @@ CATEGORIES = [
             "nist80053": [("IA-2", "Identification & authentication")],
             "gdpr": [("Art. 32(1)(b)", "Ensure confidentiality, integrity, availability")],
             "hipaa": [("§164.312(d)", "Person or entity authentication")],
+            "ghana": [("CII Directive 5.2", "Control and manage access to CII systems")],
+            "kenya": [("DPA 2019 s.41", "Security safeguards (access control)")],
         }},
 ]
 
@@ -188,4 +209,12 @@ if __name__ == "__main__":
     assert any(c["id"] == "8.24" for c in cov["ISO/IEC 27001:2022 (ISMS)"])
     m = map_finding(sample[0], ["hipaa"])
     assert "HIPAA Security Rule" in m, m
+    # Ghana and Kenya frameworks map technical findings to their real provisions
+    gk = map_finding(
+        {"vulnerability": "SMBv1 enabled, unpatched legacy service", "cve": "CVE-2017-0144"},
+        ["ghana", "kenya"])
+    assert FRAMEWORK_BY_ID["ghana"]["name"] in gk, gk
+    assert FRAMEWORK_BY_ID["kenya"]["name"] in gk, gk
+    assert any(cid == "CII Directive 5.2" for cid, _ in gk[FRAMEWORK_BY_ID["ghana"]["name"]]), gk
+    assert any(cid.startswith("DPA 2019") for cid, _ in gk[FRAMEWORK_BY_ID["kenya"]["name"]]), gk
     print("compliance self-tests passed")
