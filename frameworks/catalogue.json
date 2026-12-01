@@ -1,0 +1,35 @@
+{
+  "catalogue": "Argus community compliance frameworks",
+  "version": 1,
+  "note": "Framework packs anyone can pull into Argus, or use as a model for their own country. Each pack maps a kind of weakness to the real control or legal clause that addresses it. To add your country, copy a pack, change the id, name and clause references, and open a pull request. See docs/DEVELOPMENT.md.",
+  "packs": [
+    {
+      "id": "nigeria",
+      "name": "Nigeria NDPA 2023",
+      "desc": "Nigeria Data Protection Act 2023, security of personal data (section 39).",
+      "version": "1.0",
+      "mappings": {
+        "crypto_transit": [["NDPA 2023 s.39", "Security of personal data (technical measures)"]],
+        "vuln_patch": [["NDPA 2023 s.39", "Appropriate technical and organisational measures"]],
+        "secure_config": [["NDPA 2023 s.39", "Security of personal data"]],
+        "network_exposure": [["NDPA 2023 s.39", "Security of personal data (access control)"]],
+        "cleartext": [["NDPA 2023 s.39", "Security of personal data (data in transit)"]],
+        "authentication": [["NDPA 2023 s.39", "Security of personal data (access control)"]]
+      }
+    },
+    {
+      "id": "southafrica",
+      "name": "South Africa POPIA",
+      "desc": "Protection of Personal Information Act 2013, security safeguards (section 19), with the Cybercrimes Act 2020.",
+      "version": "1.0",
+      "mappings": {
+        "crypto_transit": [["POPIA s.19", "Security measures on integrity and confidentiality"]],
+        "vuln_patch": [["POPIA s.19", "Safeguard against loss, damage and unlawful access"]],
+        "secure_config": [["POPIA s.19", "Appropriate technical and organisational measures"]],
+        "network_exposure": [["POPIA s.19", "Security measures"], ["Cybercrimes Act 2020 s.2", "Protection against unlawful access"]],
+        "cleartext": [["POPIA s.19", "Security measures (data in transit)"]],
+        "authentication": [["POPIA s.19", "Security measures (access control)"]]
+      }
+    }
+  ]
+}

@@ -150,20 +150,76 @@ ARGUS_ZOHO_REFRESH_TOKEN=1000...  # from a Zoho self-client, scope ZohoCreator.r
     {% if section in ['', 'frameworks'] %}
     <div class="card">
       <h3>Compliance frameworks</h3>
-      <p class="card-sub">Tick the frameworks relevant to your environment. The Compliance view and each finding's control mapping show only the ones you enable.</p>
+      <p class="card-sub">Tick the frameworks relevant to your environment. The Compliance view and each finding's control mapping show only the ones you turn on.</p>
       <form method="post" action="{{ url_for('settings_frameworks') }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
         {% for f in frameworks %}
         <label class="src-row">
           <input type="checkbox" name="fw_{{ f.id }}" {{ 'checked' if f.checked }}>
           <span class="src-body">
-            <span class="src-name">{{ f.name }}</span>
+            <span class="src-name">{{ f.name }}
+              {% if f.builtin %}<span class="chip">built in</span>{% else %}<span class="chip">added</span>{% endif %}
+            </span>
             <span class="src-desc muted">{{ f.desc }}</span>
           </span>
+          <a class="btn xs ghost" href="{{ url_for('settings_framework_export', fid=f.id) }}" title="Download this framework as a shareable pack">Export</a>
         </label>
         {% endfor %}
         <button class="btn primary" type="submit" style="margin-top:6px">Save frameworks</button>
       </form>
+
+      {% if pack_rows %}
+      <h4 style="margin-top:18px">Added frameworks</h4>
+      <p class="card-sub">Frameworks you imported or pulled. Removing one does not touch the built-in frameworks.</p>
+      {% for p in pack_rows %}
+      <div class="src-row">
+        <span class="src-body">
+          <span class="src-name">{{ p.name }} <span class="muted">v{{ p.version or '1.0' }}</span></span>
+          <span class="src-desc muted">{{ p.descr or '' }} <span class="chip">{{ 'pulled' if p.source == 'pulled' else 'imported' }}</span></span>
+        </span>
+        <form method="post" action="{{ url_for('settings_framework_delete', fid=p.id) }}" style="display:inline"
+              onsubmit="return confirm('Remove the framework {{ p.name }}?')">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button class="btn xs ghost danger" type="submit">Remove</button>
+        </form>
+      </div>
+      {% endfor %}
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h3>Add a framework or country</h3>
+      <p class="card-sub">Argus ships with several frameworks, including Ghana and Kenya. You can add more: pull shared ones from the community catalogue, or import a pack file. A pack is a small JSON file that maps each kind of weakness to the control or legal clause that addresses it.</p>
+
+      <h4>Pull from the community catalogue</h4>
+      <p class="card-sub">This is the only address the pull ever contacts, and like the threat feeds it stays off until you turn it on:</p>
+      <pre class="envblock">{{ fw_catalogue_url }}</pre>
+      <form method="post" action="{{ url_for('settings_framework_pull') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <label class="src-row">
+          <input type="checkbox" name="fw_catalogue_enabled" {{ 'checked' if fw_catalogue_enabled }}>
+          <span class="src-body">
+            <span class="src-name">Allow pulling frameworks from the catalogue</span>
+            <span class="src-desc muted">Fetch only, no inventory ever leaves the machine. On an air-gapped box, import a pack file below instead.</span>
+          </span>
+        </label>
+        <div class="toolbar" style="margin-top:6px">
+          <button class="btn" type="submit" name="action" value="save">Save setting</button>
+          <button class="btn primary" type="submit" name="action" value="pull">Pull now</button>
+        </div>
+      </form>
+
+      <h4 style="margin-top:18px">Import a pack file</h4>
+      <p class="card-sub">Use this when you are offline, or to add a pack someone shared with you.</p>
+      <form method="post" action="{{ url_for('settings_framework_import') }}" enctype="multipart/form-data">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div class="toolbar">
+          <input type="file" name="file" accept="application/json,.json" required>
+          <button class="btn" type="submit">Import pack</button>
+        </div>
+      </form>
+
+      <p class="card-sub" style="margin-top:14px">To build one for your own country, export a framework above to see the shape, change the id, name and clause references, and open a pull request so others can use it too. The full walkthrough is in <span class="mono">docs/DEVELOPMENT.md</span>.</p>
     </div>
     {% endif %}
 
