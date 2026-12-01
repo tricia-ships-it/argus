@@ -21,7 +21,7 @@ from datetime import date, datetime
 
 from flask import (
     Flask, g, render_template, request, redirect, url_for,
-    jsonify, send_file, abort, flash, session,
+    jsonify, send_file, abort, flash, session, Response,
 )
 
 import engine
@@ -236,6 +236,10 @@ def init_db():
         CREATE TABLE IF NOT EXISTS threat_source_health (
             source_id TEXT PRIMARY KEY, status TEXT, detail TEXT,
             records INTEGER DEFAULT 0, checked_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS comp_framework_pack (
+            id TEXT PRIMARY KEY, name TEXT, descr TEXT, version TEXT,
+            source TEXT, data TEXT NOT NULL, added_by TEXT, created_at TEXT
         );
         CREATE TABLE IF NOT EXISTS scan_schedule (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1299,7 +1303,8 @@ def finding_detail(fid):
         "FROM evidence e LEFT JOIN users u ON u.id=e.uploaded_by "
         "WHERE e.finding_id=? ORDER BY e.id DESC", (fid,)
     ).fetchall()
-    controls = compliance.map_finding(f, _enabled_frameworks(db))
+    _packs = _installed_packs(db)
+    controls = compliance.map_finding(f, _enabled_frameworks(db, _packs), packs=_packs)
     return render_template("finding_detail.html", f=f, comments=comments, activity=acts,
                            evidence=evidence, controls=controls,
                            statuses=engine.REMEDIATION_STATUSES)
@@ -1452,10 +1457,12 @@ def assets():
 @auth.login_required
 def compliance_view():
     db = get_db()
-    enabled = set(_enabled_frameworks(db))
+    packs = _installed_packs(db)
+    enabled = set(_enabled_frameworks(db, packs))
     rows = [enrich(r) for r in db.execute("SELECT * FROM findings")]
-    cov = compliance.coverage(rows, enabled)
-    all_frameworks = [{**f, "checked": f["id"] in enabled} for f in compliance.FRAMEWORKS]
+    cov = compliance.coverage(rows, enabled, packs=packs)
+    all_frameworks = [{**f, "checked": f["id"] in enabled}
+                      for f in compliance.all_frameworks(packs)]
     return render_template("compliance.html", coverage=cov, frameworks=list(cov.keys()),
                            all_frameworks=all_frameworks, total=len(rows))
 
@@ -1529,13 +1536,33 @@ def _unhealthy_sources(db):
             if s.get("health") and s["health"]["status"] == "error"]
 
 
-def _enabled_frameworks(db):
+def _installed_packs(db):
+    """Validated framework packs stored in the database (imported or pulled)."""
+    out = []
+    for r in db.execute("SELECT data FROM comp_framework_pack ORDER BY name"):
+        try:
+            ok, _e, norm = compliance.validate_pack(_json.loads(r["data"]))
+            if ok:
+                out.append(norm)
+        except Exception:
+            continue
+    return out
+
+
+def _pack_rows(db):
+    """Raw pack rows for the Settings list (id, name, source, version)."""
+    return [dict(r) for r in db.execute(
+        "SELECT id, name, descr, version, source, added_by FROM comp_framework_pack ORDER BY name")]
+
+
+def _enabled_frameworks(db, packs=None):
+    valid = set(compliance.framework_by_id(packs if packs is not None else _installed_packs(db)))
     raw = get_setting(db, "comp_frameworks")
     if raw is None:
         return compliance.DEFAULT_ENABLED
     try:
         ids = _json.loads(raw)
-        return [i for i in ids if i in compliance.FRAMEWORK_BY_ID]
+        return [i for i in ids if i in valid]
     except Exception:
         return compliance.DEFAULT_ENABLED
 
@@ -1549,11 +1576,14 @@ def settings_page():
     if section not in ("", "feeds", "frameworks", "delivery", "instance", "zoho"):
         section = ""
     sources = _all_sources(db)
-    enabled_fw = set(_enabled_frameworks(db))
-    frameworks = [{**f, "checked": f["id"] in enabled_fw} for f in compliance.FRAMEWORKS]
+    packs = _installed_packs(db)
+    enabled_fw = set(_enabled_frameworks(db, packs))
+    frameworks = [{**f, "checked": f["id"] in enabled_fw} for f in compliance.all_frameworks(packs)]
     return render_template(
         "settings.html", sources=sources, source_kinds=threatintel.SOURCE_KINDS,
         unhealthy=_unhealthy_sources(db), frameworks=frameworks, section=section,
+        pack_rows=_pack_rows(db), fw_catalogue_url=compliance.CATALOGUE_URL,
+        fw_catalogue_enabled=(get_setting(db, "fw_catalogue_enabled", "0") == "1"),
         instance_label=get_setting(db, "instance_label", ""),
         zoho_conn=_zoho_conn(db), zoho_mapping=_zoho_mapping(db),
         zoho_fields=zoho.MAP_FIELDS, zoho_dcs=zoho.DATA_CENTERS,
@@ -1659,7 +1689,9 @@ def settings_source_delete(sid):
 def settings_frameworks():
     db = get_db()
     me = auth.current_user(db)
-    chosen = [f["id"] for f in compliance.FRAMEWORKS if request.form.get("fw_" + f["id"])]
+    packs = _installed_packs(db)
+    chosen = [f["id"] for f in compliance.all_frameworks(packs)
+              if request.form.get("fw_" + f["id"])]
     set_setting(db, "comp_frameworks", _json.dumps(chosen))
     db.commit()
     auth.log_activity(db, me["id"], None, "settings", "updated compliance frameworks")
@@ -1667,7 +1699,141 @@ def settings_frameworks():
     # return to wherever the change was made from (Compliance page or Settings)
     if request.form.get("next") == "compliance":
         return redirect(url_for("compliance_view"))
-    return redirect(url_for("settings_page"))
+    return redirect(url_for("settings_page", section="frameworks"))
+
+
+@app.route("/settings/frameworks/import", methods=["POST"])
+@auth.role_required("admin")
+def settings_framework_import():
+    """Import a framework pack (or a catalogue file) from disk, for offline use."""
+    db = get_db()
+    me = auth.current_user(db)
+    file = request.files.get("file")
+    if not file or not file.filename:
+        flash("Choose a framework pack (.json) to import.")
+        return redirect(url_for("settings_page", section="frameworks"))
+    blob = file.read(1 * 1024 * 1024 + 1)   # 1 MB is ample for a pack
+    if len(blob) > 1 * 1024 * 1024:
+        flash("That file is too large for a framework pack (max 1 MB).")
+        return redirect(url_for("settings_page", section="frameworks"))
+    try:
+        data = _json.loads(blob.decode("utf-8", "ignore"))
+    except Exception as e:
+        flash(f"Could not read that file as JSON: {e}")
+        return redirect(url_for("settings_page", section="frameworks"))
+    candidates = data["packs"] if isinstance(data, dict) and "packs" in data else [data]
+    builtin = set(compliance.FRAMEWORK_BY_ID)
+    existing = {r["id"] for r in db.execute("SELECT id FROM comp_framework_pack")}
+    now = datetime.now().isoformat(timespec="seconds")
+    added, bad = 0, []
+    for cand in candidates:
+        ok, errs, norm = compliance.validate_pack(cand)
+        if not ok:
+            cid = cand.get("id") if isinstance(cand, dict) else "?"
+            bad.append((cid or "?", errs[0] if errs else "invalid"))
+            continue
+        if norm["id"] in builtin:
+            bad.append((norm["id"], "clashes with a built-in framework"))
+            continue
+        d = _json.dumps(norm)
+        if norm["id"] in existing:
+            db.execute("UPDATE comp_framework_pack SET name=?, descr=?, version=?, "
+                       "data=?, source=? WHERE id=?",
+                       (norm["name"], norm.get("desc", ""), norm.get("version", ""),
+                        d, "imported", norm["id"]))
+        else:
+            db.execute("INSERT INTO comp_framework_pack(id, name, descr, version, "
+                       "source, data, added_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                       (norm["id"], norm["name"], norm.get("desc", ""),
+                        norm.get("version", ""), "imported", d, me["username"], now))
+        added += 1
+    db.commit()
+    if added:
+        auth.log_activity(db, me["id"], None, "settings", f"imported {added} framework pack(s)")
+    msg = f"Imported {added} framework pack(s)." if added else "No packs imported."
+    if bad:
+        msg += f" {len(bad)} rejected (e.g. {bad[0][0]}: {bad[0][1]})."
+    flash(msg)
+    return redirect(url_for("settings_page", section="frameworks"))
+
+
+@app.route("/settings/frameworks/pull", methods=["POST"])
+@auth.role_required("admin")
+def settings_framework_pull():
+    """Save the catalogue-pull setting and, when asked, pull packs from the single
+    allow-listed catalogue URL (same fetch-only channel as the threat feeds)."""
+    db = get_db()
+    me = auth.current_user(db)
+    set_setting(db, "fw_catalogue_enabled",
+                "1" if request.form.get("fw_catalogue_enabled") else "0")
+    db.commit()
+    if request.form.get("action") != "pull":
+        flash("Catalogue setting saved.")
+        return redirect(url_for("settings_page", section="frameworks"))
+    if get_setting(db, "fw_catalogue_enabled", "0") != "1":
+        flash("Turn on catalogue pulls first, then pull.")
+        return redirect(url_for("settings_page", section="frameworks"))
+    proxy = get_setting(db, "ti_proxy", "") or None
+    try:
+        packs = compliance.fetch_catalogue(proxy=proxy)
+    except Exception as e:
+        flash(f"Could not pull the catalogue: {e} "
+              "You can also import a pack file instead.")
+        return redirect(url_for("settings_page", section="frameworks"))
+    builtin = set(compliance.FRAMEWORK_BY_ID)
+    existing = {r["id"] for r in db.execute("SELECT id FROM comp_framework_pack")}
+    now = datetime.now().isoformat(timespec="seconds")
+    added = updated = 0
+    for p in packs:
+        if p["id"] in builtin:
+            continue
+        d = _json.dumps(p)
+        if p["id"] in existing:
+            db.execute("UPDATE comp_framework_pack SET name=?, descr=?, version=?, "
+                       "data=?, source=? WHERE id=?",
+                       (p["name"], p.get("desc", ""), p.get("version", ""),
+                        d, "pulled", p["id"]))
+            updated += 1
+        else:
+            db.execute("INSERT INTO comp_framework_pack(id, name, descr, version, "
+                       "source, data, added_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                       (p["id"], p["name"], p.get("desc", ""), p.get("version", ""),
+                        "pulled", d, me["username"], now))
+            added += 1
+    db.commit()
+    auth.log_activity(db, me["id"], None, "settings",
+                      f"pulled compliance catalogue (+{added}, ~{updated})")
+    flash(f"Catalogue pulled. {added} new framework(s) added, {updated} updated. "
+          "Tick the ones you want to use above, then save.")
+    return redirect(url_for("settings_page", section="frameworks"))
+
+
+@app.route("/settings/frameworks/<fid>/delete", methods=["POST"])
+@auth.role_required("admin")
+def settings_framework_delete(fid):
+    db = get_db()
+    me = auth.current_user(db)
+    row = db.execute("SELECT name FROM comp_framework_pack WHERE id=?", (fid,)).fetchone()
+    if not row:
+        abort(404)
+    db.execute("DELETE FROM comp_framework_pack WHERE id=?", (fid,))
+    db.commit()
+    auth.log_activity(db, me["id"], None, "settings", f"removed framework pack '{row['name']}'")
+    flash(f"Framework '{row['name']}' removed.")
+    return redirect(url_for("settings_page", section="frameworks"))
+
+
+@app.route("/settings/frameworks/<fid>/export")
+@auth.role_required("admin")
+def settings_framework_export(fid):
+    """Download any framework (built-in or installed pack) as a shareable pack."""
+    db = get_db()
+    pack = compliance.export_framework_pack(fid, _installed_packs(db))
+    if not pack:
+        abort(404)
+    return Response(
+        _json.dumps(pack, indent=2), mimetype="application/json",
+        headers={"Content-Disposition": f"attachment; filename=argus-framework-{fid}.json"})
 
 
 @app.route("/threatintel/update", methods=["POST"])
