@@ -229,55 +229,44 @@ these one at a time.
    Argus needs. It keeps Argus separate from the rest of your system, so nothing
    you install here can affect your other Python projects, or the other way
    round.
-5. Turn that workspace on:
+5. Install the parts Argus needs:
 
    ```powershell
-   .\venv\Scripts\Activate.ps1
+   .\venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
 
-   After this your prompt shows `(venv)` at the start. That is how you know the
-   workspace is active and the next commands use Argus's own copy of Python.
-
-   If you see a red message saying running scripts is disabled on this system,
-   Windows is blocking the activate script by default. Allow it for this one
-   window only with the line below, then run the activate line again:
-
-   ```powershell
-   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-   ```
-
-   `-Scope Process` means the change applies only to this PowerShell window and
-   disappears when you close it, so you are not loosening security anywhere else.
-6. Install the parts Argus needs:
+   `.\venv\Scripts\python.exe` is the copy of Python inside the workspace you
+   just made. Calling it by its full path means you do not have to "activate"
+   anything, and you never meet the "running scripts is disabled on this system"
+   error that Windows shows for the activate command. You only run this install
+   step the first time, and again after an update that adds something new.
+6. Start Argus:
 
    ```powershell
-   pip install -r requirements.txt
-   ```
-
-   `requirements.txt` is the list of those parts. This reads the list and
-   installs them into your `venv`. You only do this the first time, and again
-   after an update that adds something new.
-7. Start Argus:
-
-   ```powershell
-   python app.py --host 127.0.0.1 --port 8080
+   .\venv\Scripts\python.exe app.py --host 127.0.0.1 --port 8080
    ```
 
    `--host 127.0.0.1` means Argus listens only on your own machine, so no one
    else on the network can reach it. `--port 8080` is the door number it uses.
    Now open **http://127.0.0.1:8080** in your browser.
 
+Run each line on its own and press Enter. They are separate steps, not one long
+command.
+
 To stop Argus, click in the PowerShell window and press **Ctrl + C**, or just
 close the window.
 
 To start it again another day, you do not repeat all of that. Open PowerShell
-and run only these three:
+and run only these two lines:
 
 ```powershell
 cd $env:USERPROFILE\argus\app
-.\venv\Scripts\Activate.ps1
-python app.py --host 127.0.0.1 --port 8080
+.\venv\Scripts\python.exe app.py --host 127.0.0.1 --port 8080
 ```
+
+If your Argus folder is somewhere other than your home folder (say inside a
+`projects` folder), change the first line to match, for example
+`cd $env:USERPROFILE\projects\argus\app`.
 
 ### Mac or Linux
 
@@ -287,14 +276,19 @@ Open a terminal and run these lines one at a time:
 git clone https://github.com/tricia-ships-it/argus.git
 cd argus/app
 python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-python app.py --host 127.0.0.1 --port 8080
+venv/bin/python -m pip install -r requirements.txt
+venv/bin/python app.py --host 127.0.0.1 --port 8080
 ```
 
-Then open **http://127.0.0.1:8080** in your browser. To start it again later,
-run the last three lines again from the `app` folder (the `source...` line and
-the `python app.py...` line).
+Then open **http://127.0.0.1:8080** in your browser. Calling `venv/bin/python`
+directly means you do not have to activate anything.
+
+To start it again later, run only these two lines from the `argus/app` folder:
+
+```bash
+cd ~/argus/app
+venv/bin/python app.py --host 127.0.0.1 --port 8080
+```
 
 ### Setting up your account
 
