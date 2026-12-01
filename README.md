@@ -1,5 +1,7 @@
 # Argus
 
+[![CI](https://github.com/tricia-ships-it/vapt-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/tricia-ships-it/vapt-tracker/actions/workflows/ci.yml)
+
 **Argus** is a self-contained, **offline security posture & assurance platform**
 for internal and data-centre environments. It runs entirely on your own
 network, no internet required, no telemetry, nothing leaves the machine.

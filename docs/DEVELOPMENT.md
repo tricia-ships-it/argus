@@ -20,6 +20,30 @@ waitress-serve --listen=0.0.0.0:8080 wsgi:app
 First run prints a one-time `admin` password to the console. The SQLite DB and
 `.secret_key` are created at runtime (git-ignored).
 
+## How changes reach main
+
+We do not commit to `main` directly. Every change goes through a branch and a
+pull request, so `main` always stays releasable.
+
+1. Start a branch off the latest `main`:
+
+   ```bash
+   git checkout main && git pull
+   git checkout -b feature/short-name      # or fix/… , ci/… , docs/…
+   ```
+2. Make your change and commit it.
+3. Push the branch and open a pull request against `main`:
+
+   ```bash
+   git push -u origin feature/short-name
+   ```
+4. The **CI** workflow (`.github/workflows/ci.yml`) runs on the pull request. It
+   compiles every module and runs the self-tests. Wait for it to pass.
+5. Merge the pull request into `main`, then delete the branch.
+
+Branch name prefixes we use: `feature/` for new work, `fix/` for bug fixes,
+`ci/` for pipeline changes, `docs/` for documentation only.
+
 ## Layout
 
 ```
