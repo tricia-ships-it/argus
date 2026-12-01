@@ -14,18 +14,17 @@ rem Pick a Python launcher: prefer the "py" launcher, fall back to "python"
 set PYEXE=py -3
 where py >nul 2>&1 || set PYEXE=python
 
-rem First run only: build a private environment and install the parts Argus needs
+rem First run only: build a private environment and install the parts Argus needs.
+rem We call the venv's own python by its full path, so nothing needs "activating"
+rem and the PowerShell "running scripts is disabled" error never comes up.
 if not exist "venv\Scripts\python.exe" (
   echo.
   echo First run setup. This downloads what Argus needs and takes a minute or two.
   echo Please wait...
   echo.
   %PYEXE% -m venv venv
-  call "venv\Scripts\activate.bat"
-  python -m pip install --upgrade pip
-  pip install -r requirements.txt
-) else (
-  call "venv\Scripts\activate.bat"
+  "venv\Scripts\python.exe" -m pip install --upgrade pip
+  "venv\Scripts\python.exe" -m pip install -r requirements.txt
 )
 
 rem Open the browser a few seconds after the server starts
@@ -41,6 +40,6 @@ echo ============================================================
 echo.
 
 rem Run the server (stays in the foreground so this window = Argus running)
-python app.py --host 127.0.0.1 --port 8080
+"venv\Scripts\python.exe" app.py --host 127.0.0.1 --port 8080
 
 endlocal
