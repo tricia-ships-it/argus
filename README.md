@@ -1,6 +1,6 @@
 # Argus
 
-[![CI](https://github.com/tricia-ships-it/vapt-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/tricia-ships-it/vapt-tracker/actions/workflows/ci.yml)
+[![CI](https://github.com/tricia-ships-it/argus/actions/workflows/ci.yml/badge.svg)](https://github.com/tricia-ships-it/argus/actions/workflows/ci.yml)
 
 **Argus** is a self-contained, **offline security posture & assurance platform**
 for internal and data-centre environments. It runs entirely on your own
@@ -28,19 +28,21 @@ It brings a security programme's day-to-day work into one place:
   timeline. Exports to Excel (live formulas) and PDF.
 - **Compare**, quarter-over-quarter scan diff: new, resolved and recurring
   findings, matched on host + CVE.
-- **Map to compliance**, relate findings to the control frameworks you enable:
+- **Map to compliance**, relate findings to the control frameworks you turn on:
   ISO/IEC 27001:2022 (ISMS), PCI DSS v4.0, NIST CSF 2.0, CIS Controls v8, SOC 2,
-  NIST SP 800-53, GDPR (Art. 32) and HIPAA.
+  NIST SP 800-53, GDPR (Art. 32), HIPAA, Ghana's Cybersecurity Act 2020 and CII
+  Directive, and Kenya's Data Protection Act 2019. You can add your own country,
+  see [Compliance frameworks](#compliance-frameworks-and-adding-your-country).
 - **Threat intelligence**, match public vulnerability feeds (CISA KEV, NVD)
   against your findings and inventory to surface what's **actively exploited** in
   your estate. Matching runs **locally** (see the security model below).
 - **Collaborate**, individual accounts with roles (Admin / Editor / Viewer),
   comments, and an activity feed. Hosted on the intranet, reachable by IP.
 
-A visual **Dashboard** summarises risk posture and remediation progress, a
-**command palette** (⌘K) and keyboard shortcuts speed navigation, and the whole
-interface has a crafted **light / dark** theme. Charts are drawn in plain SVG with
-no third-party library, so everything still runs fully offline.
+A visual **Dashboard** summarises risk posture and remediation progress. A
+quick-search box (press **Ctrl + K**, or **Cmd + K** on a Mac) jumps you to any
+page, and the interface has a full **light and dark** theme. Charts are drawn in
+plain SVG with no third-party library, so everything still runs fully offline.
 
 ## Security model, the two things that never happen
 
@@ -59,6 +61,66 @@ no third-party library, so everything still runs fully offline.
 For truly air-gapped sites, `app/feedsync.py` runs on a connected machine, pulls
 the same public feeds, and produces a file you import, same fetch-only guarantee,
 no connection from the secure box.
+
+## Compliance frameworks, and adding your country
+
+Argus can relate each finding to the control that addresses it in the frameworks
+you turn on under **Settings**. This is an informational overlay to help an
+assessor see where the gaps are. It is guidance, not a certificate of
+compliance.
+
+The frameworks built in today are ISO/IEC 27001:2022, PCI DSS v4.0, NIST CSF 2.0,
+CIS Controls v8, SOC 2, NIST SP 800-53, GDPR, HIPAA, and two country ones:
+
+- **Ghana** maps to the Cybersecurity Act 2020 (Act 1038) and the Cyber Security
+  Authority's Directive for the Protection of Critical Information Infrastructure
+  (the clauses on risk assessment, software updates and 72-hour vulnerability
+  disclosure), together with the Data Protection Act 2012 (Act 843, section 28,
+  security measures). If you run critical infrastructure like a data centre in
+  Ghana, this is the set that applies to you.
+- **Kenya** maps to the Data Protection Act 2019 (section 41, security
+  safeguards) and the Computer Misuse and Cybercrimes Act 2018.
+
+### Add your own country
+
+Because Argus is open source, you can add the framework or law for your own
+country. It is one file, `app/compliance.py`, and two small edits. No database
+change is needed, and the new framework shows up in Settings on its own.
+
+1. **Add the framework to the list.** Near the top of `app/compliance.py`, add a
+   line to `FRAMEWORKS` with a short `id`, a display `name`, and a one-line
+   `desc`:
+
+   ```python
+   {"id": "nigeria", "name": "Nigeria NDPA 2023",
+    "desc": "Nigeria Data Protection Act 2023 security of processing."},
+   ```
+
+2. **Say which control each weakness points to.** Further down, `CATEGORIES`
+   groups findings by the kind of weakness (cryptography in transit, patching,
+   secure configuration, network exposure, cleartext protocols, authentication).
+   In each category you care about, add your framework's `id` with the control
+   reference and its title:
+
+   ```python
+   "nigeria": [("NDPA s.39", "Security measures for personal data")],
+   ```
+
+   Use the real section or clause numbers from the law or framework, so the
+   mapping means something to an assessor. A category can list more than one
+   control if that fits.
+
+3. **Run the self-test** to check nothing is broken:
+
+   ```bash
+   cd app
+   python3 compliance.py
+   ```
+
+That is all. Turn your framework on under **Settings**, and findings will start
+mapping to it. If you would like to share it so other people in your country can
+use it too, send it in through the branch and pull request flow in
+[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ## Repository layout
 
