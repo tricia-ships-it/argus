@@ -106,6 +106,96 @@ about five minutes the first time.
 A small black window stays open while Argus is running. That window is Argus.
 Keep it open while you work, and close it when you are done to stop Argus.
 
+### Windows, step by step in PowerShell
+
+If you would rather run each step yourself and understand what it does, use
+PowerShell. Open the Start menu, type **PowerShell**, and open it. Then run
+these one at a time.
+
+1. Go to your home folder:
+
+   ```powershell
+   cd $env:USERPROFILE
+   ```
+
+   `$env:USERPROFILE` is the full path to your own user folder, the one that
+   holds Desktop, Documents and Downloads. Starting here means you always know
+   where Argus ends up, no matter which folder PowerShell opened in.
+2. Download Argus:
+
+   ```powershell
+   git clone https://github.com/tricia-ships-it/vapt-tracker.git
+   ```
+
+   This copies the whole project from GitHub into a new folder called
+   `vapt-tracker` inside your home folder.
+3. Go into the app folder:
+
+   ```powershell
+   cd vapt-tracker\app
+   ```
+
+   The app itself lives in the `app` folder. Everything below is run from here.
+4. Create a private workspace for Argus, called a virtual environment:
+
+   ```powershell
+   python -m venv venv
+   ```
+
+   This makes a `venv` folder that holds its own copy of Python and the parts
+   Argus needs. It keeps Argus separate from the rest of your system, so nothing
+   you install here can affect your other Python projects, or the other way
+   round.
+5. Turn that workspace on:
+
+   ```powershell
+   .\venv\Scripts\Activate.ps1
+   ```
+
+   After this your prompt shows `(venv)` at the start. That is how you know the
+   workspace is active and the next commands use Argus's own copy of Python.
+
+   If you see a red message saying running scripts is disabled on this system,
+   Windows is blocking the activate script by default. Allow it for this one
+   window only with the line below, then run the activate line again:
+
+   ```powershell
+   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+   ```
+
+   `-Scope Process` means the change applies only to this PowerShell window and
+   disappears when you close it, so you are not loosening security anywhere else.
+6. Install the parts Argus needs:
+
+   ```powershell
+   pip install -r requirements.txt
+   ```
+
+   `requirements.txt` is the list of those parts. This reads the list and
+   installs them into your `venv`. You only do this the first time, and again
+   after an update that adds something new.
+7. Start Argus:
+
+   ```powershell
+   python app.py --host 127.0.0.1 --port 8080
+   ```
+
+   `--host 127.0.0.1` means Argus listens only on your own machine, so no one
+   else on the network can reach it. `--port 8080` is the door number it uses.
+   Now open **http://127.0.0.1:8080** in your browser.
+
+To stop Argus, click in the PowerShell window and press **Ctrl + C**, or just
+close the window.
+
+To start it again another day, you do not repeat all of that. Open PowerShell
+and run only these three:
+
+```powershell
+cd $env:USERPROFILE\vapt-tracker\app
+.\venv\Scripts\Activate.ps1
+python app.py --host 127.0.0.1 --port 8080
+```
+
 ### Mac or Linux
 
 Open a terminal and run these lines one at a time:
