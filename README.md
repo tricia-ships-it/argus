@@ -83,44 +83,64 @@ CIS Controls v8, SOC 2, NIST SP 800-53, GDPR, HIPAA, and two country ones:
 
 ### Add your own country
 
-Because Argus is open source, you can add the framework or law for your own
-country. It is one file, `app/compliance.py`, and two small edits. No database
-change is needed, and the new framework shows up in Settings on its own.
+There are two ways to add a country or framework. Most people never touch code.
 
-1. **Add the framework to the list.** Near the top of `app/compliance.py`, add a
-   line to `FRAMEWORKS` with a short `id`, a display `name`, and a one-line
-   `desc`:
+**From inside Argus (no code).** Under Settings, "Add a framework or country", you
+can:
 
-   ```python
-   {"id": "nigeria", "name": "Nigeria NDPA 2023",
-    "desc": "Nigeria Data Protection Act 2023 security of processing."},
-   ```
+- **Pull from the community catalogue.** Turn the setting on and press Pull. Argus
+  fetches the shared packs (Nigeria, South Africa and more as people add them)
+  over the same fetch-only, allow-listed channel the threat feeds use, off by
+  default. Nothing about your estate ever leaves the machine.
+- **Import a pack file.** On an air-gapped box, or to add one someone shared with
+  you, import a pack `.json` file instead. No internet needed.
+- **Export** any framework to a pack file to see the shape or to share it.
 
-2. **Say which control each weakness points to.** Further down, `CATEGORIES`
-   groups findings by the kind of weakness (cryptography in transit, patching,
-   secure configuration, network exposure, cleartext protocols, authentication).
-   In each category you care about, add your framework's `id` with the control
-   reference and its title:
+A pack is a small JSON file: an `id`, a `name`, a `desc`, and a `mappings` object
+that points each kind of weakness to the control or legal clause that addresses
+it. Here is the shape:
 
-   ```python
-   "nigeria": [("NDPA s.39", "Security measures for personal data")],
-   ```
+```json
+{
+  "id": "nigeria",
+  "name": "Nigeria NDPA 2023",
+  "desc": "Nigeria Data Protection Act 2023 security of personal data.",
+  "version": "1.0",
+  "mappings": {
+    "vuln_patch": [["NDPA 2023 s.39", "Security of personal data"]],
+    "crypto_transit": [["NDPA 2023 s.39", "Security of personal data"]]
+  }
+}
+```
 
-   Use the real section or clause numbers from the law or framework, so the
-   mapping means something to an assessor. A category can list more than one
-   control if that fits.
+The `mappings` keys are the weakness categories Argus already uses:
+`crypto_transit`, `vuln_patch`, `secure_config`, `network_exposure`, `cleartext`
+and `authentication`. Use the real section or clause numbers from the law, so the
+mapping means something to an assessor.
 
-3. **Run the self-test** to check nothing is broken:
+**To share your country with everyone**, add your pack to `frameworks/catalogue.json`
+and open a pull request. Once it is merged, anyone can pull it. The branch and
+pull request flow is in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
-   ```bash
-   cd app
-   python3 compliance.py
-   ```
+**In code (optional).** If you would rather bake a framework in as a built-in,
+`app/compliance.py` takes two small edits: add a line to `FRAMEWORKS`, then add
+your control under the weakness categories in `CATEGORIES`. Run
+`python3 compliance.py` to check it. First add a line to `FRAMEWORKS`:
 
-That is all. Turn your framework on under **Settings**, and findings will start
-mapping to it. If you would like to share it so other people in your country can
-use it too, send it in through the branch and pull request flow in
-[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+```python
+{"id": "nigeria", "name": "Nigeria NDPA 2023",
+ "desc": "Nigeria Data Protection Act 2023 security of personal data."},
+```
+
+Then, in each weakness category under `CATEGORIES` you care about, add your
+framework's control reference:
+
+```python
+"nigeria": [("NDPA 2023 s.39", "Security of personal data")],
+```
+
+Either way, built in or as a pack, turn your framework on under **Settings** and
+findings start mapping to it.
 
 ## Repository layout
 
@@ -129,6 +149,7 @@ use it too, send it in through the branch and pull request flow in
 | `app/` | The Flask application (the whole platform). See `app/README.md` for setup, roles and deployment. |
 | `app/feedsync.py` | Standalone, fetch-only threat-feed downloader for air-gapped import. |
 | `windows/` | Windows launcher and the one-click helper that adds an Argus icon to your Desktop, Start menu and taskbar. |
+| `frameworks/` | `catalogue.json`, the shared compliance framework packs people can pull into Argus or contribute their own country to. |
 | `template/` | `build_template.py` generates the standalone Excel report template (same columns and automation as the app). |
 | `preview/` | `argus_preview.html`, a single-file interactive preview of the UI for walkthroughs and demos (no backend; data resets on refresh). |
 
