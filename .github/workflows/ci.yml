@@ -1,0 +1,44 @@
+name: CI
+
+# Runs on every push to main and on every pull request that targets main,
+# so nothing reaches main without the checks passing first.
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    name: Compile and self-tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: app/requirements.txt
+
+      - name: Install dependencies
+        working-directory: app
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Check everything compiles
+        working-directory: app
+        run: python -m py_compile *.py
+
+      - name: Run module self-tests
+        working-directory: app
+        run: |
+          set -e
+          for m in cvss phishing delivery sending scanner_checks asset_classify compliance; do
+            echo "== $m =="
+            python $m.py
+          done
