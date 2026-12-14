@@ -1,0 +1,420 @@
+"""
+siem.py, log normalisation and detection for the Argus SIEM.
+
+Pure logic: no Flask, no database. Every way logs get into Argus (the syslog
+listener, the HTTP ingest endpoint, a file or CSV import, the host forwarder)
+funnels its raw data through normalise() to produce one common event shape.
+A small rule engine then turns the noteworthy events into alerts.
+
+This is fully defensive. It reads and classifies logs. It never touches or acts
+on a host. That keeps the SIEM inside the same assessment-only boundary as the
+rest of Argus.
+
+Common event shape (strings unless noted):
+  ts            ISO-8601 event time, best effort, falls back to now
+  source_host   host the event came from
+  source_ip     IP the event came from (may be "")
+  username      account named in the event (may be "")
+  dest          destination host, IP or domain the event refers to (may be "")
+  action        allowed / denied / success / failure / ... (may be "")
+  severity      one of SEVERITIES
+  event_type    coarse class: auth_failure, auth_success, connection, dns,
+                malware, service_stop, generic
+  message       short human-readable text
+  raw           the original line or record
+"""
+import json
+import re
+import csv
+import io
+from collections import Counter
+from datetime import datetime
+
+SEVERITIES = ["Info", "Low", "Medium", "High", "Critical"]
+SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}
+
+EVENT_TYPES = ["auth_failure", "auth_success", "connection", "dns",
+               "malware", "service_stop", "generic"]
+
+# syslog PRI severity (the low 3 bits of the priority) mapped to our bands
+_SYSLOG_SEV = {0: "Critical", 1: "Critical", 2: "Critical", 3: "High",
+               4: "Medium", 5: "Low", 6: "Info", 7: "Info"}
+
+_FAIL_RE = re.compile(
+    r"\b(fail(ed|ure)?|invalid|denied|unauthori[sz]ed|incorrect|"
+    r"bad password|authentication failure|access denied|login failed)\b", re.I)
+_SUCCESS_RE = re.compile(
+    r"\b(accepted|success(ful)?|logged in|session opened|login succeeded|"
+    r"authentication succeeded)\b", re.I)
+_MALWARE_RE = re.compile(
+    r"\b(malware|ransomware|troj(an)?|virus|worm|c2|beacon|"
+    r"cobalt ?strike|known bad|blocklist|blacklist)\b", re.I)
+_DNS_RE = re.compile(r"\b(dns|named|resolver?|query for|a\?|aaaa\?)\b", re.I)
+_CONN_RE = re.compile(
+    r"\b(connection|connect|session|traffic|flow|accepted|allowed|"
+    r"denied|dropped|blocked)\b", re.I)
+_SERVICESTOP_RE = re.compile(
+    r"\b(service stopped|stopped reporting|heartbeat (lost|stopped|missed)|"
+    r"went (quiet|offline|dark)|shutting down|agent offline|no signal)\b", re.I)
+
+_IP_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+_USER_RE = re.compile(
+    r"(?:\buser(?:name)?|\baccount|\bfor user|\blogon)\s*[=:]?\s*"
+    r"['\"]?([A-Za-z0-9._\\\-]{2,64})", re.I)
+_KV_RE = re.compile(r"(\w[\w.\-]*)=(\"[^\"]*\"|'[^']*'|\S+)")
+# RFC3164: <PRI>Mon dd hh:mm:ss host app[pid]: message
+_SYSLOG3164_RE = re.compile(
+    r"^<(?P<pri>\d{1,3})>"
+    r"(?P<mon>[A-Z][a-z]{2})\s+(?P<day>\d{1,2})\s+(?P<time>\d{2}:\d{2}:\d{2})\s+"
+    r"(?P<host>\S+)\s+(?P<rest>.*)$")
+# RFC5424: <PRI>1 timestamp host app pid msgid [sd] message
+_SYSLOG5424_RE = re.compile(
+    r"^<(?P<pri>\d{1,3})>\d\s+(?P<ts>\S+)\s+(?P<host>\S+)\s+(?P<app>\S+)\s+"
+    r"(?P<pid>\S+)\s+(?P<msgid>\S+)\s+(?P<rest>.*)$")
+
+_MONTHS = {m: i for i, m in enumerate(
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], start=1)}
+
+
+# ---------------------------------------------------------------------------
+# small helpers
+# ---------------------------------------------------------------------------
+def clamp_severity(s, default="Info"):
+    """Map many severity spellings onto our five bands."""
+    if s is None or s == "":
+        return default
+    s = str(s).strip().title()
+    aliases = {
+        "Warn": "Medium", "Warning": "Medium", "Err": "High", "Error": "High",
+        "Crit": "Critical", "Emergency": "Critical", "Emerg": "Critical",
+        "Alert": "Critical", "Fatal": "Critical", "Notice": "Low",
+        "Debug": "Info", "Trace": "Info", "Informational": "Info", "Information": "Info",
+        "Medium ": "Medium", "Moderate": "Medium",
+    }
+    s = aliases.get(s, s)
+    return s if s in SEVERITIES else default
+
+
+def _now_iso():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def classify(message, action=""):
+    """Decide a coarse event_type from the text."""
+    t = f"{message} {action}".strip()
+    if not t:
+        return "generic"
+    if _MALWARE_RE.search(t):
+        return "malware"
+    if _SERVICESTOP_RE.search(t):
+        return "service_stop"
+    if _FAIL_RE.search(t) and re.search(r"\b(login|logon|auth|password|ssh|user|session|sign)\b", t, re.I):
+        return "auth_failure"
+    if _SUCCESS_RE.search(t) and re.search(r"\b(login|logon|auth|session|sign)\b", t, re.I):
+        return "auth_success"
+    if _DNS_RE.search(t):
+        return "dns"
+    if _CONN_RE.search(t):
+        return "connection"
+    return "generic"
+
+
+# ---------------------------------------------------------------------------
+# parsing raw lines
+# ---------------------------------------------------------------------------
+def _parse_syslog(line):
+    """Return a dict for a syslog line, or None if it is not syslog."""
+    m = _SYSLOG5424_RE.match(line)
+    if m:
+        pri = int(m.group("pri"))
+        return {"severity": _SYSLOG_SEV.get(pri & 7, "Info"),
+                "source_host": m.group("host"),
+                "ts": _iso_or_now(m.group("ts")),
+                "message": m.group("rest").strip(), "app": m.group("app")}
+    m = _SYSLOG3164_RE.match(line)
+    if m:
+        pri = int(m.group("pri"))
+        try:
+            dt = datetime.now().replace(
+                month=_MONTHS.get(m.group("mon"), datetime.now().month),
+                day=int(m.group("day")),
+                hour=int(m.group("time")[0:2]), minute=int(m.group("time")[3:5]),
+                second=int(m.group("time")[6:8]), microsecond=0)
+            ts = dt.isoformat(timespec="seconds")
+        except ValueError:
+            ts = _now_iso()
+        return {"severity": _SYSLOG_SEV.get(pri & 7, "Info"),
+                "source_host": m.group("host"), "ts": ts,
+                "message": m.group("rest").strip()}
+    return None
+
+
+def _iso_or_now(s):
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).isoformat(timespec="seconds")
+    except (ValueError, AttributeError):
+        return _now_iso()
+
+
+def _parse_kv(line):
+    """Pull key=value pairs out of a line, if there are at least two."""
+    pairs = _KV_RE.findall(line)
+    if len(pairs) < 2:
+        return None
+    d = {}
+    for k, v in pairs:
+        d[k.lower()] = v.strip("'\"")
+    return d
+
+
+def parse_line(line):
+    """Best-effort structure for one raw log line. Always returns a dict."""
+    line = (line or "").strip()
+    if not line:
+        return {"message": "", "raw": line}
+    if line[0] in "{[":
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                obj["raw"] = line
+                return obj
+        except ValueError:
+            pass
+    sl = _parse_syslog(line)
+    if sl:
+        inner = _parse_kv(sl.get("message", ""))
+        if inner:
+            sl.update({k: v for k, v in inner.items() if k not in sl})
+        sl["raw"] = line
+        return sl
+    kv = _parse_kv(line)
+    if kv:
+        kv["raw"] = line
+        return kv
+    return {"message": line, "raw": line}
+
+
+# ---------------------------------------------------------------------------
+# normalisation to the common event shape
+# ---------------------------------------------------------------------------
+_FIELD_ALIASES = {
+    "source_host": ["source_host", "host", "hostname", "source", "src_host",
+                    "computer", "device", "machine", "sender"],
+    "source_ip": ["source_ip", "src_ip", "src", "ip", "client_ip", "remote_ip",
+                  "srcip", "clientip"],
+    "username": ["username", "user", "account", "usr", "user_name", "logon",
+                 "subject", "sam_account"],
+    "dest": ["dest", "destination", "dst", "dst_host", "target", "dest_host",
+             "remote_host", "url", "domain", "query", "dstip", "dst_ip"],
+    "action": ["action", "result", "outcome", "status", "disposition", "verdict"],
+    "severity": ["severity", "level", "sev", "priority", "loglevel", "pri"],
+    "ts": ["ts", "time", "timestamp", "@timestamp", "datetime", "date", "eventtime"],
+    "message": ["message", "msg", "text", "description", "detail", "summary", "event"],
+    "event_type": ["event_type", "type", "category", "eventtype", "class"],
+}
+
+
+def _first(d, keys):
+    for k in keys:
+        if k in d and d[k] not in (None, ""):
+            return str(d[k])
+    return ""
+
+
+def normalise(record, source_ip="", ingest_method=""):
+    """Turn a raw line (str) or an already-structured record (dict) into one
+    common event. source_ip is the network peer, used when the record omits it."""
+    if isinstance(record, str):
+        raw = record
+        d = parse_line(record)
+    elif isinstance(record, dict):
+        d = dict(record)
+        raw = d.get("raw") or json.dumps(record, default=str)
+    else:
+        raw = str(record)
+        d = {"message": raw}
+
+    low = {str(k).lower(): v for k, v in d.items()}
+    msg = _first(low, _FIELD_ALIASES["message"]) or (raw if isinstance(record, str) else "")
+    action = _first(low, _FIELD_ALIASES["action"])
+    ev = {
+        "ts": _iso_or_now(_first(low, _FIELD_ALIASES["ts"])) if _first(low, _FIELD_ALIASES["ts"]) else _now_iso(),
+        "source_host": _first(low, _FIELD_ALIASES["source_host"]),
+        "source_ip": _first(low, _FIELD_ALIASES["source_ip"]) or source_ip,
+        "username": _first(low, _FIELD_ALIASES["username"]),
+        "dest": _first(low, _FIELD_ALIASES["dest"]),
+        "action": action,
+        "severity": clamp_severity(_first(low, _FIELD_ALIASES["severity"])),
+        "event_type": (_first(low, _FIELD_ALIASES["event_type"]) or "").lower(),
+        "message": msg[:1000],
+        "raw": raw[:4000],
+        "ingest_method": ingest_method,
+    }
+    # fill gaps from the free text
+    if not ev["source_ip"]:
+        m = _IP_RE.search(raw)
+        if m:
+            ev["source_ip"] = m.group(1)
+    if not ev["username"]:
+        m = _USER_RE.search(raw)
+        if m:
+            ev["username"] = m.group(1)
+    if not ev["source_host"]:
+        ev["source_host"] = ev["source_ip"] or "unknown"
+    if ev["event_type"] not in EVENT_TYPES:
+        ev["event_type"] = classify(ev["message"], action)
+    # a failure action nudges the type even when wording is terse
+    if ev["event_type"] == "generic" and action and _FAIL_RE.search(action):
+        ev["event_type"] = "auth_failure" if re.search(r"log|auth|sign|user", raw, re.I) else "connection"
+    return ev
+
+
+def rows_from_csv(text, mapping=None):
+    """Parse CSV text into events. mapping is an optional {our_field: csv_column}.
+    Without a mapping, column names are matched against the known aliases."""
+    events = []
+    reader = csv.DictReader(io.StringIO(text))
+    cols = [c for c in (reader.fieldnames or [])]
+    if mapping:
+        resolved = {ours: mapping[ours] for ours in mapping if mapping[ours] in cols}
+    else:
+        resolved = {}
+        lowcols = {c.lower().strip(): c for c in cols}
+        for ours, aliases in _FIELD_ALIASES.items():
+            for a in aliases:
+                if a in lowcols:
+                    resolved[ours] = lowcols[a]
+                    break
+    for row in reader:
+        rec = {}
+        for ours, col in resolved.items():
+            rec[ours] = row.get(col, "")
+        if not rec.get("message"):
+            rec["message"] = " ".join(f"{k}={v}" for k, v in row.items() if v)
+        rec["raw"] = json.dumps(row, default=str)
+        events.append(normalise(rec, ingest_method="import"))
+    return events
+
+
+# ---------------------------------------------------------------------------
+# detection
+# ---------------------------------------------------------------------------
+def _dest_approved(dest, approved):
+    """True when dest equals, or is a sub-domain of, something approved."""
+    d = dest.lower().strip().rstrip(".")
+    for a in approved:
+        a = a.lower().strip().rstrip(".")
+        if not a:
+            continue
+        if d == a or d.endswith("." + a):
+            return True
+    return False
+
+
+def event_alerts(ev, approved_dests=None):
+    """Per-event detections. Returns a list of {rule, title, severity}."""
+    out = []
+    host = ev.get("source_host") or "a host"
+    sev = ev.get("severity", "Info")
+    et = ev.get("event_type", "generic")
+    text = f"{ev.get('message','')} {ev.get('raw','')}"
+
+    if SEV_RANK.get(sev, 0) >= SEV_RANK["High"]:
+        out.append({"rule": "high_severity_event",
+                    "title": f"{sev} event on {host}", "severity": sev})
+    if et == "malware" or _MALWARE_RE.search(text):
+        out.append({"rule": "malware_indicator",
+                    "title": f"Malware indicator on {host}", "severity": "Critical"})
+    if et == "service_stop":
+        out.append({"rule": "service_stopped",
+                    "title": f"Service or host stopped reporting on {host}",
+                    "severity": "High"})
+    dest = ev.get("dest", "")
+    if dest and approved_dests:
+        if not _dest_approved(dest, approved_dests):
+            out.append({"rule": "unapproved_destination",
+                        "title": f"Connection to unapproved destination {dest}",
+                        "severity": "Medium"})
+    return out
+
+
+def bruteforce_alerts(events, threshold=5):
+    """Window rule: many auth failures from one source become one alert.
+    events: dicts carrying event_type and source_ip/source_host."""
+    counts = Counter()
+    for ev in events:
+        if ev.get("event_type") == "auth_failure":
+            key = ev.get("source_ip") or ev.get("source_host") or "unknown"
+            counts[key] += 1
+    out = []
+    for src, n in counts.items():
+        if n >= threshold:
+            out.append({"rule": "failed_login_burst",
+                        "title": f"{n} failed logins from {src}",
+                        "severity": "High", "source": src, "count": n})
+    return out
+
+
+RULE_LABELS = {
+    "high_severity_event": "High or critical severity event",
+    "malware_indicator": "Malware or known-bad indicator",
+    "service_stopped": "Service or host stopped reporting",
+    "unapproved_destination": "Connection to an unapproved destination",
+    "failed_login_burst": "Burst of failed logins (possible brute force)",
+}
+
+
+# ---------------------------------------------------------------------------
+# self-test
+# ---------------------------------------------------------------------------
+if __name__ == "__main__":
+    # syslog RFC3164
+    e = normalise("<34>Oct 11 22:14:15 mymachine sshd[1234]: Failed password for invalid user admin from 10.0.0.9 port 4242")
+    assert e["source_host"] == "mymachine", e
+    assert e["event_type"] == "auth_failure", e
+    assert e["source_ip"] == "10.0.0.9", e
+    assert e["severity"] == "Critical", e  # PRI 34 -> sev 2
+
+    # JSON record with explicit fields
+    e = normalise('{"hostname":"BANK-SERVER-01","user":"jdoe","action":"Allowed","severity":"info","dst":"school.wareville.local","msg":"file access"}')
+    assert e["source_host"] == "BANK-SERVER-01" and e["username"] == "jdoe", e
+    assert e["dest"] == "school.wareville.local", e
+
+    # key=value firewall style
+    e = normalise('src_ip=192.168.1.5 dst=evil.example action=denied msg="blocked outbound"')
+    assert e["source_ip"] == "192.168.1.5" and e["dest"] == "evil.example", e
+
+    # classification
+    assert classify("Failed password for user bob over ssh") == "auth_failure"
+    assert classify("Accepted password for user bob session opened") == "auth_success"
+    assert classify("Ransomware signature matched") == "malware"
+    assert classify("controller heartbeat lost, went quiet") == "service_stop"
+
+    # per-event detections
+    hi = event_alerts({"severity": "Critical", "event_type": "generic",
+                       "source_host": "web01", "message": "disk error"})
+    assert any(a["rule"] == "high_severity_event" for a in hi), hi
+    mal = event_alerts({"severity": "Info", "event_type": "malware",
+                        "source_host": "pc1", "message": "cobalt strike beacon"})
+    assert any(a["rule"] == "malware_indicator" and a["severity"] == "Critical" for a in mal), mal
+    und = event_alerts({"severity": "Info", "event_type": "connection", "dest": "evil.example",
+                        "message": "conn"}, approved_dests={"wareville.local", "updates.microsoft.com"})
+    assert any(a["rule"] == "unapproved_destination" for a in und), und
+    ok = event_alerts({"severity": "Info", "event_type": "connection", "dest": "soc.wareville.local",
+                       "message": "conn"}, approved_dests={"wareville.local"})
+    assert not any(a["rule"] == "unapproved_destination" for a in ok), ok
+
+    # brute-force window rule
+    evs = [{"event_type": "auth_failure", "source_ip": "10.0.0.9"} for _ in range(6)]
+    evs += [{"event_type": "auth_failure", "source_ip": "10.0.0.2"}]
+    bf = bruteforce_alerts(evs, threshold=5)
+    assert len(bf) == 1 and bf[0]["source"] == "10.0.0.9" and bf[0]["count"] == 6, bf
+
+    # CSV import with header auto-mapping
+    csv_text = "time,host,user,action,message\n2026-12-14T08:02:00,SCHOOL-LAPTOP-03,alice,Allowed,sign-in ok\n"
+    rows = rows_from_csv(csv_text)
+    assert len(rows) == 1 and rows[0]["source_host"] == "SCHOOL-LAPTOP-03", rows
+    assert rows[0]["username"] == "alice", rows
+
+    print("siem self-tests passed")

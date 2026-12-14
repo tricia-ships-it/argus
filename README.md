@@ -36,6 +36,12 @@ It brings a security programme's day-to-day work into one place:
 - **Threat intelligence**, match public vulnerability feeds (CISA KEV, NVD)
   against your findings and inventory to surface what's **actively exploited** in
   your estate. Matching runs **locally** (see the security model below).
+- **Collect and watch logs (SIEM)**, bring logs from across your network into
+  one place, raise alerts from them, and work those alerts from a single queue
+  (acknowledge, escalate, close, hand to an owner). Logs arrive by syslog, an
+  HTTP ingest key, a host forwarder, or a file import. Fully defensive, Argus
+  reads and classifies logs, it never acts on a host. See
+  [Collecting logs](#collecting-logs-the-siem).
 - **Collaborate**, individual accounts with roles (Admin / Editor / Viewer),
   comments, and an activity feed. Hosted on the intranet, reachable by IP.
 
@@ -142,6 +148,38 @@ framework's control reference:
 Either way, built in or as a pack, turn your framework on under **Settings** and
 findings start mapping to it.
 
+## Collecting logs (the SIEM)
+
+Argus can act as a small SIEM: collect logs from your network, raise alerts from
+them, and let an analyst work those alerts from one screen. It is built for a
+team's own alerts, a segment of the network, training, and moderate log volumes.
+It stores everything in SQLite in a single process, so it is not meant to
+swallow a whole data centre's traffic at full line rate the way Wazuh or Elastic
+would. Keep it focused and set a retention window.
+
+Turn it on under **Settings, SIEM and log collection**. Logs can arrive four
+ways, and they all funnel into one common event store:
+
+- **Syslog**, point switches, firewalls, routers and DNS at Argus. The listener
+  is off until you enable it. Port 514 needs admin rights on the host, so the
+  default is 5514.
+- **HTTP ingest**, hosts and scripts post logs with an ingest key in the
+  `X-Argus-Key` header.
+- **Host forwarder**, the scripts in [`forwarder/`](forwarder/README.md) send a
+  Windows or Linux host's logs to the ingest endpoint.
+- **File import**, drop in a log, JSON-lines or CSV file from the Events page.
+  Good for an air-gapped box, or for trying the SIEM with real data.
+
+A few built-in rules turn noteworthy events into alerts: high or critical
+severity events, malware or known-bad indicators, a service or host that stops
+reporting, a connection to a destination not on your approved list, and a burst
+of failed logins from one source. Alerts land in the **SIEM alerts** queue,
+where you acknowledge, escalate or close each one and hand it to an owner.
+
+Everything here is receive-only. Argus reads and classifies logs. It never
+reaches back to a host, which keeps the SIEM inside the same assessment-only
+boundary as the rest of the tool.
+
 ## Repository layout
 
 | Path | What it is |
@@ -150,6 +188,8 @@ findings start mapping to it.
 | `app/feedsync.py` | Standalone, fetch-only threat-feed downloader for air-gapped import. |
 | `windows/` | Windows launcher and the one-click helper that adds an Argus icon to your Desktop, Start menu and taskbar. |
 | `frameworks/` | `catalogue.json`, the shared compliance framework packs people can pull into Argus or contribute their own country to. |
+| `app/siem.py`, `app/siem_listener.py` | Log normalisation and detection, and the syslog receiver, for the SIEM. |
+| `forwarder/` | Small host log forwarders (Windows PowerShell and Linux/macOS Python) that send logs to the SIEM, with their own README. |
 | `template/` | `build_template.py` generates the standalone Excel report template (same columns and automation as the app). |
 | `preview/` | `argus_preview.html`, a single-file interactive preview of the UI for walkthroughs and demos (no backend; data resets on refresh). |
 
