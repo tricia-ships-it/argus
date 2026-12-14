@@ -173,8 +173,13 @@ ways, and they all funnel into one common event store:
 A few built-in rules turn noteworthy events into alerts: high or critical
 severity events, malware or known-bad indicators, a service or host that stops
 reporting, a connection to a destination not on your approved list, and a burst
-of failed logins from one source. Alerts land in the **SIEM alerts** queue,
-where you acknowledge, escalate or close each one and hand it to an owner.
+of failed logins from one source. Events are also enriched with threat
+intelligence: a CVE on the actively-exploited (KEV) list from your threat feeds
+raises a critical alert, and you can keep your own list of known-bad indicators
+(IPs, domains, hashes) to match against. When a new alert is raised, admins and
+editors get an in-app notification, and an email too when a mail server is set
+up. Alerts land in the **SIEM alerts** queue, where you acknowledge, escalate or
+close each one and hand it to an owner.
 
 Everything here is receive-only. Argus reads and classifies logs. It never
 reaches back to a host, which keeps the SIEM inside the same assessment-only

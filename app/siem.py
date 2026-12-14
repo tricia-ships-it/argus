@@ -58,6 +58,9 @@ _SERVICESTOP_RE = re.compile(
     r"went (quiet|offline|dark)|shutting down|agent offline|no signal)\b", re.I)
 
 _IP_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+_CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.I)
+# tokens worth matching against an indicator list: IPs, domains, hashes
+_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\-]{3,}")
 _USER_RE = re.compile(
     r"(?:\buser(?:name)?|\baccount|\bfor user|\blogon)\s*[=:]?\s*"
     r"['\"]?([A-Za-z0-9._\\\-]{2,64})", re.I)
@@ -312,8 +315,17 @@ def _dest_approved(dest, approved):
     return False
 
 
-def event_alerts(ev, approved_dests=None):
-    """Per-event detections. Returns a list of {rule, title, severity}."""
+def extract_cves(text):
+    """CVE ids mentioned in some text, upper-cased, de-duplicated."""
+    return {m.group(0).upper() for m in _CVE_RE.finditer(text or "")}
+
+
+def event_alerts(ev, approved_dests=None, kev_cves=None, indicators=None):
+    """Per-event detections. Returns a list of {rule, title, severity}.
+
+    kev_cves  : set of CVE ids known to be actively exploited (from the KEV feed)
+    indicators: set of known-bad values (IPs, domains, hashes), lower-cased
+    """
     out = []
     host = ev.get("source_host") or "a host"
     sev = ev.get("severity", "Info")
@@ -336,7 +348,34 @@ def event_alerts(ev, approved_dests=None):
             out.append({"rule": "unapproved_destination",
                         "title": f"Connection to unapproved destination {dest}",
                         "severity": "Medium"})
+    # enrichment: a CVE in this event that the KEV feed lists as actively exploited
+    if kev_cves:
+        for cve in extract_cves(text):
+            if cve in kev_cves:
+                out.append({"rule": "known_exploited_cve",
+                            "title": f"Actively exploited {cve} referenced on {host}",
+                            "severity": "Critical"})
+                break
+    # enrichment: a value in this event that matches a known-bad indicator
+    if indicators:
+        hit = _match_indicator(ev, text, indicators)
+        if hit:
+            out.append({"rule": "threat_indicator",
+                        "title": f"Known-bad indicator {hit} on {host}",
+                        "severity": "High"})
     return out
+
+
+def _match_indicator(ev, text, indicators):
+    """Return the first known-bad value present in the event, or None."""
+    for field in ("source_ip", "dest", "username"):
+        v = (ev.get(field) or "").lower().strip()
+        if v and v in indicators:
+            return v
+    for tok in _TOKEN_RE.findall(text.lower()):
+        if tok in indicators:
+            return tok
+    return None
 
 
 def bruteforce_alerts(events, threshold=5):
@@ -362,6 +401,8 @@ RULE_LABELS = {
     "service_stopped": "Service or host stopped reporting",
     "unapproved_destination": "Connection to an unapproved destination",
     "failed_login_burst": "Burst of failed logins (possible brute force)",
+    "known_exploited_cve": "Actively exploited vulnerability (KEV match)",
+    "threat_indicator": "Known-bad indicator (threat intel match)",
 }
 
 
@@ -404,6 +445,25 @@ if __name__ == "__main__":
     ok = event_alerts({"severity": "Info", "event_type": "connection", "dest": "soc.wareville.local",
                        "message": "conn"}, approved_dests={"wareville.local"})
     assert not any(a["rule"] == "unapproved_destination" for a in ok), ok
+
+    # enrichment: KEV match on a CVE referenced in the event
+    kev = event_alerts({"severity": "Info", "event_type": "generic", "source_host": "web01",
+                        "message": "scanner noted CVE-2021-44228 on this host"},
+                       kev_cves={"CVE-2021-44228"})
+    assert any(a["rule"] == "known_exploited_cve" and a["severity"] == "Critical" for a in kev), kev
+    nokev = event_alerts({"severity": "Info", "event_type": "generic", "source_host": "web01",
+                         "message": "CVE-2019-0001 mentioned"}, kev_cves={"CVE-2021-44228"})
+    assert not any(a["rule"] == "known_exploited_cve" for a in nokev), nokev
+
+    # enrichment: known-bad indicator match (IP in the dest field and a hash token)
+    ind = event_alerts({"severity": "Info", "event_type": "connection", "source_host": "pc9",
+                        "dest": "185.0.0.7", "message": "outbound"},
+                       indicators={"185.0.0.7"})
+    assert any(a["rule"] == "threat_indicator" for a in ind), ind
+    tok = event_alerts({"severity": "Info", "event_type": "generic", "source_host": "pc9",
+                        "message": "hash d41d8cd98f00b204e9800998ecf8427e seen"},
+                       indicators={"d41d8cd98f00b204e9800998ecf8427e"})
+    assert any(a["rule"] == "threat_indicator" for a in tok), tok
 
     # brute-force window rule
     evs = [{"event_type": "auth_failure", "source_ip": "10.0.0.9"} for _ in range(6)]
