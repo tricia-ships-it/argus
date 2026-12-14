@@ -38,7 +38,7 @@ jobs:
         working-directory: app
         run: |
           set -e
-          for m in cvss phishing delivery sending scanner_checks asset_classify compliance; do
+          for m in cvss phishing delivery sending scanner_checks asset_classify compliance siem siem_listener; do
             echo "== $m =="
             python $m.py
           done

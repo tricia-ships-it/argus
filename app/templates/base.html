@@ -75,6 +75,12 @@
 
         {% if can_import_or_scan %}
         <div class="side-group">
+          <div class="side-group-label">Monitoring</div>
+          {% call slink(url_for('siem_alerts'), 'SIEM alerts', ep in ['siem_alerts','siem_alert_detail']) %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 0 1 10 10 10 10 0 0 1-10 10A10 10 0 0 1 2 12"/><path d="M2 12h4l2-5 3 10 2-7 2 4h5"/></svg>{% endcall %}
+          {% call slink(url_for('siem_events'), 'Events', ep == 'siem_events') %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v4H4z"/><path d="M4 10h16v4H4z"/><path d="M4 16h16v4H4z"/></svg>{% endcall %}
+        </div>
+
+        <div class="side-group">
           <div class="side-group-label">Manage</div>
           {% call slink(url_for('import_scan'), 'Import results', ep == 'import_scan') %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>{% endcall %}
           {% call slink(url_for('schedules'), 'Scheduled scans', ep and ep.startswith('schedule')) %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>{% endcall %}
@@ -249,6 +255,8 @@
       diff: "{{ url_for('scan_diff') }}",
       compliance: "{{ url_for('compliance_view') }}",
       threatintel: "{{ url_for('threatintel_view') }}",
+      siem: "{{ url_for('siem_alerts') }}",
+      siem_events: "{{ url_for('siem_events') }}",
       phishing: "{{ url_for('phishing_view') }}",
       activity: "{{ url_for('activity_feed') }}"{% if is_admin %},
       settings: "{{ url_for('settings_page') }}"{% endif %}{% if can_import_or_scan %},

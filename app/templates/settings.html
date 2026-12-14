@@ -2,7 +2,7 @@
 {% block title %}Settings · Argus{% endblock %}
 {% block body %}
 
-{% set titles = {'feeds': 'Threat-feed settings', 'frameworks': 'Compliance frameworks', 'delivery': 'Phishing delivery settings', 'instance': 'This instance', 'zoho': 'Zoho Creator sync'} %}
+{% set titles = {'feeds': 'Threat-feed settings', 'frameworks': 'Compliance frameworks', 'delivery': 'Phishing delivery settings', 'instance': 'This instance', 'zoho': 'Zoho Creator sync', 'siem': 'SIEM and log collection'} %}
 {% if section %}
 <p class="crumb"><a href="{{ url_for('settings_page') }}">Settings</a> ›</p>
 <h1>{{ titles[section] }}</h1>
@@ -220,6 +220,73 @@ ARGUS_ZOHO_REFRESH_TOKEN=1000...  # from a Zoho self-client, scope ZohoCreator.r
       </form>
 
       <p class="card-sub" style="margin-top:14px">To build one for your own country, export a framework above to see the shape, change the id, name and clause references, and open a pull request so others can use it too. The full walkthrough is in <span class="mono">docs/DEVELOPMENT.md</span>.</p>
+    </div>
+    {% endif %}
+
+    {% if section in ['', 'siem'] %}
+    <div class="card">
+      <h3>SIEM and log collection</h3>
+      <p class="card-sub">Argus can collect logs from across your network, raise alerts from them, and let an analyst work those alerts from one screen. Everything here is receive-only. Argus reads and classifies logs, it never reaches back to a host. Logs can arrive four ways.</p>
+
+      <h4>1. Syslog listener</h4>
+      <p class="card-sub">Point switches, firewalls, routers and DNS servers at Argus over syslog. It stays off until you turn it on. Port 514 needs admin rights on the host, so the default is 5514, which any account can use.</p>
+      <form method="post" action="{{ url_for('settings_siem') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <label class="src-row">
+          <input type="checkbox" name="siem_enabled" {{ 'checked' if siem.enabled }}>
+          <span class="src-body">
+            <span class="src-name">Run the syslog listener
+              {% if siem.listener.running %}<span class="chip ok">listening on {{ siem.listener.host }}:{{ siem.listener.port }}</span>{% endif %}
+            </span>
+            <span class="src-desc muted">Receives syslog over UDP and TCP on the port below.</span>
+          </span>
+        </label>
+        <div class="grid-2">
+          <div class="field">
+            <label for="s-host">Listen address</label>
+            <input type="text" id="s-host" name="siem_host" value="{{ siem.host }}">
+          </div>
+          <div class="field">
+            <label for="s-port">Listen port</label>
+            <input type="text" id="s-port" name="siem_port" value="{{ siem.port }}">
+          </div>
+        </div>
+
+        <h4 style="margin-top:14px">Detection and housekeeping</h4>
+        <div class="grid-2">
+          <div class="field">
+            <label for="s-thr">Failed logins before an alert</label>
+            <input type="text" id="s-thr" name="siem_threshold" value="{{ siem.threshold }}">
+          </div>
+          <div class="field">
+            <label for="s-win">Within this many minutes</label>
+            <input type="text" id="s-win" name="siem_window_min" value="{{ siem.window_min }}">
+          </div>
+        </div>
+        <div class="field">
+          <label for="s-ret">Keep logs for (days, 0 keeps everything)</label>
+          <input type="text" id="s-ret" name="siem_retention_days" value="{{ siem.retention_days }}">
+        </div>
+        <div class="field">
+          <label for="s-appr">Approved destinations <span class="muted">one per line. A connection to anything else raises an alert. Leave empty to skip this check.</span></label>
+          <textarea id="s-appr" name="siem_approved_dests" rows="3" placeholder="updates.microsoft.com&#10;soc.wareville.local">{{ siem.approved }}</textarea>
+        </div>
+        <div><button class="btn primary" type="submit">Save SIEM settings</button></div>
+      </form>
+
+      <h4 style="margin-top:18px">2. HTTP ingest and 3. the host forwarder</h4>
+      <p class="card-sub">Hosts and scripts send logs to Argus by posting to the ingest address with this key in the <span class="mono">X-Argus-Key</span> header. The host forwarder in the <span class="mono">forwarder</span> folder uses the same key. Keep it secret, and rotate it if it leaks.</p>
+      <pre class="envblock">POST {{ url_for('siem_ingest', _external=False) }}
+X-Argus-Key: {{ siem.key or '(generate a key below)' }}</pre>
+      <form method="post" action="{{ url_for('settings_siem_key') }}" style="display:inline"
+            onsubmit="return confirm('Generate a new ingest key? Forwarders using the old key will stop until updated.')">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <button class="btn" type="submit">{{ 'Rotate ingest key' if siem.key else 'Generate ingest key' }}</button>
+      </form>
+
+      <h4 style="margin-top:18px">4. Import a log or CSV file</h4>
+      <p class="card-sub">For an air-gapped box, or to try the SIEM with real data, import a log, JSON-lines or CSV file from the <a href="{{ url_for('siem_events') }}">Events</a> page.</p>
+      <p class="card-sub">{{ siem_events }} event(s) stored so far.</p>
     </div>
     {% endif %}
 
