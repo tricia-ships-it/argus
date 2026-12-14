@@ -335,6 +335,14 @@ def init_db():
             FOREIGN KEY(alert_id) REFERENCES siem_alert(id),
             FOREIGN KEY(event_id) REFERENCES siem_event(id)
         );
+        CREATE TABLE IF NOT EXISTS siem_rule (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT, enabled INTEGER DEFAULT 1,
+            field TEXT, op TEXT, value TEXT,
+            min_count INTEGER DEFAULT 1, window_min INTEGER DEFAULT 10,
+            severity TEXT DEFAULT 'Medium',
+            created_by TEXT, created_at TEXT
+        );
         """
     )
     # WAL lets the background send worker write progress while web requests
@@ -3824,6 +3832,50 @@ def _siem_kev_set(db):
             db.execute("SELECT cve FROM threat_feed WHERE kev=1 AND cve IS NOT NULL")}
 
 
+def _siem_custom_rules(db, enabled_only=True):
+    """Admin-defined detection rules."""
+    sql = "SELECT * FROM siem_rule"
+    if enabled_only:
+        sql += " WHERE enabled=1"
+    sql += " ORDER BY id"
+    return [dict(r) for r in db.execute(sql)]
+
+
+def _siem_custom_windowed(db, rules):
+    """Evaluate the custom rules that need a count within a time window, against
+    the stored events. Raises an alert per source that crosses the threshold."""
+    now = datetime.now()
+    for r in rules:
+        mc = int(r.get("min_count", 1) or 1)
+        if mc <= 1:
+            continue
+        col = r.get("field")
+        if col not in siem.CUSTOM_FIELDS:
+            continue
+        op = r.get("op")
+        val = r.get("value") or ""
+        win = int(r.get("window_min", 10) or 10)
+        since = (now - timedelta(minutes=win)).isoformat(timespec="seconds")
+        if op == "equals":
+            cond, params = f"{col}=?", [val]
+        elif op == "not_equals":
+            cond, params = f"{col}!=?", [val]
+        elif col == "message":
+            cond, params = "(message LIKE ? OR raw LIKE ?)", [f"%{val}%", f"%{val}%"]
+        else:
+            cond, params = f"{col} LIKE ?", [f"%{val}%"]
+        rows = db.execute(
+            "SELECT COALESCE(NULLIF(source_ip,''), source_host) AS src, COUNT(*) AS n "
+            f"FROM siem_event WHERE received_at>=? AND {cond} "
+            "GROUP BY src HAVING n>=?", [since] + params + [mc]).fetchall()
+        for row in rows:
+            _siem_raise_alert(
+                db, f"custom:{r['id']}",
+                f"{r.get('name') or 'Custom rule'}: {row['n']} matches from {row['src'] or 'a source'}",
+                siem.clamp_severity(r.get("severity"), "Medium"),
+                row["src"] or "", "", None, window_hours=1)
+
+
 def _siem_notify_new_alert(db, aid, severity, title):
     """When a new alert is raised, tell the team. In-app always; email when a
     mail server is set up. Gated by the notify level, and only for new alerts so
@@ -3929,12 +3981,15 @@ def _siem_store_events(db, events, approved=None):
         approved = _siem_approved_set(db)
     kev = _siem_kev_set(db)
     indicators = _siem_indicators(db)
+    custom = _siem_custom_rules(db)
     n_ev = n_al = 0
     for ev in events:
         eid = _siem_insert_event(db, ev)
         n_ev += 1
-        for a in siem.event_alerts(ev, approved_dests=approved,
-                                   kev_cves=kev, indicators=indicators):
+        alerts = siem.event_alerts(ev, approved_dests=approved,
+                                   kev_cves=kev, indicators=indicators)
+        alerts += siem.custom_event_alerts(ev, custom)
+        for a in alerts:
             _siem_raise_alert(db, a["rule"], a["title"], a["severity"],
                               ev.get("source_host"), ev.get("dest"), eid)
             n_al += 1
@@ -3992,6 +4047,7 @@ def _siem_tick():
             _siem_raise_alert(db, "failed_login_burst",
                               f"{r['n']} failed logins from {src}", "High",
                               r["source_host"] or src, "", None, window_hours=1)
+        _siem_custom_windowed(db, _siem_custom_rules(db))   # user-defined correlation
         db.commit()
         days = _safe_port(get_setting(db, "siem_retention_days", "30"), default=30)
         if days > 0:
@@ -4231,6 +4287,107 @@ def settings_siem_key():
     auth.log_activity(db, me["id"], None, "settings", "rotated the SIEM ingest key")
     flash("New ingest key generated.")
     return redirect(url_for("settings_page", section="siem"))
+
+
+@app.route("/siem/rules")
+@auth.role_required("admin", "editor")
+def siem_rules():
+    db = get_db()
+    rules = _siem_custom_rules(db, enabled_only=False)
+    return render_template(
+        "siem_rules.html", rules=rules, fields=siem.CUSTOM_FIELDS,
+        ops=siem.CUSTOM_OPS, severities=siem.SEVERITIES, builtin=siem.RULE_LABELS)
+
+
+@app.route("/siem/rules/add", methods=["POST"])
+@auth.role_required("admin", "editor")
+def siem_rules_add():
+    db = get_db()
+    me = auth.current_user(db)
+    name = (request.form.get("name", "") or "").strip()[:160]
+    field = request.form.get("field", "")
+    op = request.form.get("op", "contains")
+    value = (request.form.get("value", "") or "").strip()[:200]
+    sev = siem.clamp_severity(request.form.get("severity"), "Medium")
+    mc = _safe_port(request.form.get("min_count", "1"), default=1)
+    win = _safe_port(request.form.get("window_min", "10"), default=10)
+    if field not in siem.CUSTOM_FIELDS or op not in siem.CUSTOM_OPS or not value or not name:
+        flash("Give the rule a name, a field, a match type and a value.")
+        return redirect(url_for("siem_rules"))
+    db.execute(
+        "INSERT INTO siem_rule(name, enabled, field, op, value, min_count, "
+        "window_min, severity, created_by, created_at) VALUES (?,1,?,?,?,?,?,?,?,?)",
+        (name, field, op, value, mc, win, sev, me["username"],
+         datetime.now().isoformat(timespec="seconds")))
+    db.commit()
+    auth.log_activity(db, me["id"], None, "siem", f"added detection rule '{name}'")
+    flash("Rule added. It applies to new events from now on.")
+    return redirect(url_for("siem_rules"))
+
+
+@app.route("/siem/rules/<int:rid>/toggle", methods=["POST"])
+@auth.role_required("admin", "editor")
+def siem_rules_toggle(rid):
+    db = get_db()
+    db.execute("UPDATE siem_rule SET enabled=1-enabled WHERE id=?", (rid,))
+    db.commit()
+    return redirect(url_for("siem_rules"))
+
+
+@app.route("/siem/rules/<int:rid>/delete", methods=["POST"])
+@auth.role_required("admin", "editor")
+def siem_rules_delete(rid):
+    db = get_db()
+    me = auth.current_user(db)
+    db.execute("DELETE FROM siem_rule WHERE id=?", (rid,))
+    db.commit()
+    auth.log_activity(db, me["id"], None, "siem", f"deleted detection rule #{rid}")
+    flash("Rule deleted.")
+    return redirect(url_for("siem_rules"))
+
+
+def _siem_dashboard_metrics(db):
+    def rows(q, *p):
+        return [dict(r) for r in db.execute(q, p)]
+
+    def scalar(q, *p):
+        return db.execute(q, p).fetchone()[0]
+
+    since24 = (datetime.now() - timedelta(hours=24)).isoformat(timespec="seconds")
+    sev_order = {s: i for i, s in enumerate(siem.SEVERITIES)}
+    by_sev = rows("SELECT severity, COUNT(*) n FROM siem_event GROUP BY severity")
+    by_sev.sort(key=lambda d: sev_order.get(d["severity"], 99))
+    open_by_sev = rows("SELECT severity, COUNT(*) n FROM siem_alert "
+                       "WHERE status IN ('new','ack','escalated') GROUP BY severity")
+    open_by_sev.sort(key=lambda d: sev_order.get(d["severity"], 99))
+    vol = {r["hr"]: r["n"] for r in db.execute(
+        "SELECT substr(received_at,1,13) hr, COUNT(*) n FROM siem_event "
+        "WHERE received_at>=? GROUP BY hr", (since24,))}
+    now = datetime.now().replace(minute=0, second=0, microsecond=0)
+    buckets = []
+    for i in range(23, -1, -1):
+        h = now - timedelta(hours=i)
+        buckets.append({"label": h.strftime("%H"), "n": vol.get(h.isoformat(timespec="hours")[:13], 0)})
+    return dict(
+        total=scalar("SELECT COUNT(*) FROM siem_event"),
+        last24=scalar("SELECT COUNT(*) FROM siem_event WHERE received_at>=?", since24),
+        open=scalar("SELECT COUNT(*) FROM siem_alert WHERE status IN ('new','ack','escalated')"),
+        urgent=scalar("SELECT COUNT(*) FROM siem_alert WHERE status IN ('new','ack','escalated') "
+                      "AND severity IN ('Critical','High')"),
+        by_sev=by_sev, open_by_sev=open_by_sev,
+        by_type=rows("SELECT event_type, COUNT(*) n FROM siem_event GROUP BY event_type ORDER BY n DESC"),
+        top_src=rows("SELECT source_host, COUNT(*) n FROM siem_event WHERE source_host!='' "
+                     "GROUP BY source_host ORDER BY n DESC LIMIT 8"),
+        top_dst=rows("SELECT dest, COUNT(*) n FROM siem_event WHERE dest!='' "
+                     "GROUP BY dest ORDER BY n DESC LIMIT 8"),
+        buckets=buckets, maxv=max([b["n"] for b in buckets] + [1]))
+
+
+@app.route("/siem/dashboard")
+@auth.login_required
+def siem_dashboard():
+    db = get_db()
+    return render_template("siem_dashboard.html", m=_siem_dashboard_metrics(db))
 
 
 # ---------------------------------------------------------------------------

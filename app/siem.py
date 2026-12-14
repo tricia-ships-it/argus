@@ -395,6 +395,46 @@ def bruteforce_alerts(events, threshold=5):
     return out
 
 
+# --- user-defined rules --------------------------------------------------
+# Admins can add their own rules from the UI. A rule is a condition on one
+# field plus, optionally, a count within a time window (correlation). The
+# matching here is pure; the windowed part is evaluated against the database.
+CUSTOM_FIELDS = ["event_type", "severity", "source_host", "source_ip",
+                 "username", "dest", "action", "message"]
+CUSTOM_OPS = {"equals": "equals", "contains": "contains", "not_equals": "does not equal"}
+
+
+def rule_matches(ev, field, op, value):
+    """True when one event matches a custom rule's single condition."""
+    if field not in CUSTOM_FIELDS:
+        return False
+    val = str(value or "").lower().strip()
+    if field == "message":
+        hay = f"{ev.get('message','')} {ev.get('raw','')}".lower()
+    else:
+        hay = str(ev.get(field, "") or "").lower()
+    if op == "equals":
+        return hay == val
+    if op == "not_equals":
+        return bool(hay) and hay != val
+    return val in hay   # contains
+
+
+def custom_event_alerts(ev, rules):
+    """Per-event custom rules (those with no count threshold). `rules` is a list
+    of dicts with id, name, field, op, value, severity, min_count."""
+    out = []
+    for r in rules:
+        if int(r.get("min_count", 1) or 1) > 1:
+            continue   # windowed rules are handled against the database
+        if rule_matches(ev, r.get("field"), r.get("op"), r.get("value")):
+            host = ev.get("source_host") or "a host"
+            out.append({"rule": f"custom:{r['id']}",
+                        "title": r.get("name") or f"Custom rule matched on {host}",
+                        "severity": clamp_severity(r.get("severity"), "Medium")})
+    return out
+
+
 RULE_LABELS = {
     "high_severity_event": "High or critical severity event",
     "malware_indicator": "Malware or known-bad indicator",
@@ -464,6 +504,21 @@ if __name__ == "__main__":
                         "message": "hash d41d8cd98f00b204e9800998ecf8427e seen"},
                        indicators={"d41d8cd98f00b204e9800998ecf8427e"})
     assert any(a["rule"] == "threat_indicator" for a in tok), tok
+
+    # custom per-event rule matching
+    assert rule_matches({"dest": "payroll.local"}, "dest", "equals", "payroll.local")
+    assert rule_matches({"message": "USB device inserted", "raw": ""}, "message", "contains", "usb")
+    assert not rule_matches({"severity": "Low"}, "severity", "equals", "High")
+    assert rule_matches({"action": "allowed"}, "action", "not_equals", "denied")
+    ce = custom_event_alerts({"event_type": "dns", "dest": "payroll.local", "source_host": "h1"},
+                             [{"id": 3, "name": "Payroll access", "field": "dest",
+                               "op": "equals", "value": "payroll.local",
+                               "severity": "Medium", "min_count": 1}])
+    assert ce and ce[0]["rule"] == "custom:3" and ce[0]["severity"] == "Medium", ce
+    # a windowed rule is skipped at per-event time
+    assert custom_event_alerts({"event_type": "dns"},
+                               [{"id": 4, "name": "x", "field": "event_type", "op": "equals",
+                                 "value": "dns", "severity": "Low", "min_count": 10}]) == []
 
     # brute-force window rule
     evs = [{"event_type": "auth_failure", "source_ip": "10.0.0.9"} for _ in range(6)]

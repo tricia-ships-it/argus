@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}SIEM overview · Argus{% endblock %}
+{% block page_label %}SIEM overview{% endblock %}
+{% set sevvar = {'Critical':'--crit','High':'--high','Medium':'--med','Low':'--low','Info':'--info'} %}
+{% block body %}
+
+<div class="page-head">
+  <div>
+    <h1>SIEM overview</h1>
+    <p class="lede">What your logs look like at a glance: volume, what kind of events, where they come from, and where the open alerts sit.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn ghost" href="{{ url_for('siem_events') }}">Events</a>
+    <a class="btn" href="{{ url_for('siem_alerts') }}">Alerts</a>
+  </div>
+</div>
+
+<div class="ov-kpis">
+  <a class="card ov-kpi" href="{{ url_for('siem_events') }}">
+    <div class="ov-kpi-n">{{ m.total }}</div><div class="ov-kpi-l">Events stored</div>
+  </a>
+  <div class="card ov-kpi">
+    <div class="ov-kpi-n">{{ m.last24 }}</div><div class="ov-kpi-l">Events, last 24h</div>
+  </div>
+  <a class="card ov-kpi" href="{{ url_for('siem_alerts') }}">
+    <div class="ov-kpi-n">{{ m.open }}</div><div class="ov-kpi-l">Open alerts</div>
+  </a>
+  <a class="card ov-kpi breach" href="{{ url_for('siem_alerts') }}?severity=Critical">
+    <div class="ov-kpi-n">{{ m.urgent }}</div><div class="ov-kpi-l">Urgent (high / critical)</div>
+  </a>
+</div>
+
+<div class="card" style="margin-top:14px">
+  <h3>Event volume, last 24 hours</h3>
+  <div style="display:flex;align-items:flex-end;gap:3px;height:120px;margin-top:10px">
+    {% for b in m.buckets %}
+    <div style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%" title="{{ b.label }}:00, {{ b.n }} events">
+      <div style="background:var(--accent, #4f8cff);border-radius:3px 3px 0 0;height:{{ (b.n / m.maxv * 100)|round(1) }}%;min-height:{{ 2 if b.n else 0 }}px"></div>
+    </div>
+    {% endfor %}
+  </div>
+  <div style="display:flex;gap:3px;margin-top:4px">
+    {% for b in m.buckets %}<div style="flex:1;text-align:center;font-size:9px;color:var(--muted)">{{ b.label if loop.index0 % 3 == 0 else '' }}</div>{% endfor %}
+  </div>
+</div>
+
+<div class="detail-grid" style="margin-top:14px">
+  <div class="detail-main">
+    <div class="card">
+      <h3>Events by type</h3>
+      {% if not m.by_type %}<p class="muted">No events yet.</p>{% endif %}
+      {% for t in m.by_type %}
+      <div style="margin:8px 0">
+        <div style="display:flex;justify-content:space-between;font-size:13px"><span>{{ t.event_type.replace('_',' ') }}</span><span class="mono">{{ t.n }}</span></div>
+        <div style="background:var(--line,#2a2f3a);border-radius:4px;height:8px;margin-top:3px"><div style="background:var(--accent,#4f8cff);height:8px;border-radius:4px;width:{{ (t.n / m.by_type[0].n * 100)|round(1) }}%"></div></div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="card">
+      <h3>Top sources</h3>
+      {% if not m.top_src %}<p class="muted">No events yet.</p>{% endif %}
+      {% for s in m.top_src %}
+      <div style="margin:8px 0">
+        <div style="display:flex;justify-content:space-between;font-size:13px"><span class="mono">{{ s.source_host }}</span><span class="mono">{{ s.n }}</span></div>
+        <div style="background:var(--line,#2a2f3a);border-radius:4px;height:8px;margin-top:3px"><div style="background:var(--accent,#4f8cff);height:8px;border-radius:4px;width:{{ (s.n / m.top_src[0].n * 100)|round(1) }}%"></div></div>
+      </div>
+      {% endfor %}
+    </div>
+
+    {% if m.top_dst %}
+    <div class="card">
+      <h3>Top destinations</h3>
+      {% for d in m.top_dst %}
+      <div style="margin:8px 0">
+        <div style="display:flex;justify-content:space-between;font-size:13px"><span class="mono">{{ d.dest }}</span><span class="mono">{{ d.n }}</span></div>
+        <div style="background:var(--line,#2a2f3a);border-radius:4px;height:8px;margin-top:3px"><div style="background:var(--accent,#4f8cff);height:8px;border-radius:4px;width:{{ (d.n / m.top_dst[0].n * 100)|round(1) }}%"></div></div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="detail-side">
+    <div class="card">
+      <h3>Events by severity</h3>
+      {% if not m.by_sev %}<p class="muted">No events yet.</p>{% endif %}
+      {% for s in m.by_sev %}
+      <div class="kv"><span><span class="risk {{ s.severity }}">{{ s.severity }}</span></span><b class="mono">{{ s.n }}</b></div>
+      {% endfor %}
+    </div>
+    <div class="card">
+      <h3>Open alerts by severity</h3>
+      {% if not m.open_by_sev %}<p class="muted">No open alerts.</p>{% endif %}
+      {% for s in m.open_by_sev %}
+      <div class="kv"><span><span class="risk {{ s.severity }}">{{ s.severity }}</span></span><b class="mono">{{ s.n }}</b></div>
+      {% endfor %}
+      <a class="btn ghost sm" style="margin-top:10px" href="{{ url_for('siem_alerts') }}">Work the queue</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

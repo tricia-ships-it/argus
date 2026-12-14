@@ -7,7 +7,7 @@
   <div>
     <p class="crumb"><a href="{{ url_for('siem_alerts') }}">SIEM alerts</a> ›</p>
     <h1 style="display:flex;align-items:center;gap:10px"><span class="risk {{ a.severity }}">{{ a.severity }}</span> {{ a.title }}</h1>
-    <p class="lede">{{ rule_labels.get(a.rule, a.rule) }}. Seen {{ a.count }} time(s), first {{ (a.first_seen or '')[:16].replace('T',' ') }}, last {{ (a.last_seen or '')[:16].replace('T',' ') }}.</p>
+    <p class="lede">{{ rule_labels.get(a.rule, 'Custom rule' if a.rule.startswith('custom:') else a.rule) }}. Seen {{ a.count }} time(s), first {{ (a.first_seen or '')[:16].replace('T',' ') }}, last {{ (a.last_seen or '')[:16].replace('T',' ') }}.</p>
   </div>
   <div class="head-actions">
     <a class="btn ghost" href="{{ url_for('siem_alerts') }}">← Back to queue</a>
