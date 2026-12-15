@@ -3812,6 +3812,51 @@ def _siem_approved_set(db):
     return {x.strip() for x in re.split(r"[,\n\r]+", raw) if x.strip()}
 
 
+def _siem_indicators(db):
+    """Known-bad values (IPs, domains, hashes) an admin maintains, lower-cased."""
+    raw = get_setting(db, "siem_indicators", "") or ""
+    return {x.strip().lower() for x in re.split(r"[,\n\r]+", raw) if x.strip()}
+
+
+def _siem_kev_set(db):
+    """CVE ids the threat feed marks as actively exploited (KEV)."""
+    return {r["cve"].upper() for r in
+            db.execute("SELECT cve FROM threat_feed WHERE kev=1 AND cve IS NOT NULL")}
+
+
+def _siem_notify_new_alert(db, aid, severity, title):
+    """When a new alert is raised, tell the team. In-app always; email when a
+    mail server is set up. Gated by the notify level, and only for new alerts so
+    folded repeats stay quiet."""
+    level = get_setting(db, "siem_notify_level", "high")
+    if level == "off":
+        return
+    if level == "high" and severity not in ("High", "Critical"):
+        return
+    recips = db.execute(
+        "SELECT id, email FROM users WHERE active=1 AND role IN ('admin','editor')").fetchall()
+    if not recips:
+        return
+    link = "/siem/alert/%d" % aid
+    body = f"A {severity.lower()} alert was raised in Argus: {title}"
+    prov = delivery.EmailProvider()
+    try:
+        ready = prov.ready()
+    except Exception:
+        ready = False
+    for u in recips:
+        try:
+            notifications.create(db, u["id"], "New SIEM alert", body, link, "siem")
+        except Exception:
+            pass
+        email = (u["email"] or "").strip()
+        if email and ready:
+            try:
+                prov.send(email, f"[Argus] {severity} SIEM alert", body)
+            except Exception:
+                pass
+
+
 def _siem_ingest_key(db, create=True):
     key = get_setting(db, "siem_ingest_key", "")
     if not key and create:
@@ -3831,6 +3876,9 @@ def _siem_cfg(db):
         "threshold": _safe_port(get_setting(db, "siem_threshold", "5"), default=5),
         "window_min": _safe_port(get_setting(db, "siem_window_min", "10"), default=10),
         "approved": get_setting(db, "siem_approved_dests", "") or "",
+        "indicators": get_setting(db, "siem_indicators", "") or "",
+        "notify_level": get_setting(db, "siem_notify_level", "high"),
+        "kev_count": db.execute("SELECT COUNT(*) FROM threat_feed WHERE kev=1").fetchone()[0],
         "listener": syslog_listener.status(),
     }
 
@@ -3868,6 +3916,7 @@ def _siem_raise_alert(db, rule, title, severity, source_host, dest, event_id=Non
             "count, first_seen, last_seen) VALUES (?,?,?,'new',?,?,1,?,?)",
             (rule, title, severity, source_host or "", dest or "", nowiso, nowiso))
         aid = cur.lastrowid
+        _siem_notify_new_alert(db, aid, severity, title)   # tell the team, once
     if event_id:
         db.execute("INSERT INTO siem_alert_event(alert_id, event_id) VALUES (?,?)",
                    (aid, event_id))
@@ -3875,11 +3924,17 @@ def _siem_raise_alert(db, rule, title, severity, source_host, dest, event_id=Non
 
 
 def _siem_store_events(db, events, approved=None):
+    # Build the enrichment context once per batch, not per event.
+    if approved is None:
+        approved = _siem_approved_set(db)
+    kev = _siem_kev_set(db)
+    indicators = _siem_indicators(db)
     n_ev = n_al = 0
     for ev in events:
         eid = _siem_insert_event(db, ev)
         n_ev += 1
-        for a in siem.event_alerts(ev, approved_dests=approved):
+        for a in siem.event_alerts(ev, approved_dests=approved,
+                                   kev_cves=kev, indicators=indicators):
             _siem_raise_alert(db, a["rule"], a["title"], a["severity"],
                               ev.get("source_host"), ev.get("dest"), eid)
             n_al += 1
@@ -4156,6 +4211,9 @@ def settings_siem():
     set_setting(db, "siem_threshold", str(_safe_port(request.form.get("siem_threshold", "5"), default=5)))
     set_setting(db, "siem_window_min", str(_safe_port(request.form.get("siem_window_min", "10"), default=10)))
     set_setting(db, "siem_approved_dests", (request.form.get("siem_approved_dests", "") or "").strip()[:4000])
+    set_setting(db, "siem_indicators", (request.form.get("siem_indicators", "") or "").strip()[:8000])
+    level = request.form.get("siem_notify_level", "high")
+    set_setting(db, "siem_notify_level", level if level in ("off", "high", "all") else "high")
     db.commit()
     _ensure_syslog_listener(db)
     auth.log_activity(db, me["id"], None, "settings", "updated SIEM settings")

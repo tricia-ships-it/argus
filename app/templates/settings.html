@@ -271,6 +271,23 @@ ARGUS_ZOHO_REFRESH_TOKEN=1000...  # from a Zoho self-client, scope ZohoCreator.r
           <label for="s-appr">Approved destinations <span class="muted">one per line. A connection to anything else raises an alert. Leave empty to skip this check.</span></label>
           <textarea id="s-appr" name="siem_approved_dests" rows="3" placeholder="updates.microsoft.com&#10;soc.wareville.local">{{ siem.approved }}</textarea>
         </div>
+
+        <h4 style="margin-top:14px">Threat intelligence</h4>
+        <p class="card-sub">Events are matched against two sources of threat intel. Any event that mentions a CVE on the <b>actively exploited (KEV)</b> list from your threat feeds raises a critical alert. Argus currently knows {{ siem.kev_count }} exploited CVE(s). You can also keep your own list of known-bad indicators below.</p>
+        <div class="field">
+          <label for="s-ind">Known-bad indicators <span class="muted">one per line: a bad IP, domain or file hash. An event that contains one raises an alert.</span></label>
+          <textarea id="s-ind" name="siem_indicators" rows="3" placeholder="185.203.116.4&#10;badsite.example&#10;d41d8cd98f00b204e9800998ecf8427e">{{ siem.indicators }}</textarea>
+        </div>
+
+        <div class="field">
+          <label for="s-notify">Tell the team when an alert is raised</label>
+          <select id="s-notify" name="siem_notify_level">
+            <option value="high" {{ 'selected' if siem.notify_level=='high' }}>High and critical alerts only (recommended)</option>
+            <option value="all" {{ 'selected' if siem.notify_level=='all' }}>Every alert</option>
+            <option value="off" {{ 'selected' if siem.notify_level=='off' }}>Do not notify</option>
+          </select>
+          <span class="muted" style="font-size:12px">Admins and editors get an in-app notification, and an email too when a mail server is set up (see Phishing delivery settings).</span>
+        </div>
         <div><button class="btn primary" type="submit">Save SIEM settings</button></div>
       </form>
 
