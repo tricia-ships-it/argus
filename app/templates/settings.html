@@ -311,6 +311,7 @@ X-Argus-Key: {{ siem.key or '(generate a key below)' }}</pre>
     <div class="card">
       <h3>Phishing delivery providers</h3>
       <p class="card-sub">For automated phishing-awareness sends. Argus reads provider credentials from the <b>server environment only</b>, never through this page, so secrets stay out of the database and its backups. Set the variables below on the host, then restart Argus.</p>
+      <p class="card-sub">On Windows, the easy way is to copy <span class="mono">windows/argus.env.example</span> to <span class="mono">windows/argus.env</span>, fill in your mail server, and start Argus from the desktop icon. The launcher loads that file for you, and it stays private (git ignores it).</p>
       <div class="prov-row">
         <span class="src-name">Email (SMTP)</span>
         {% if delivery_status.email %}<span class="risk Low sm">configured</span>{% else %}<span class="muted">not set</span>{% endif %}
