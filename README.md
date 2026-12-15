@@ -193,20 +193,18 @@ boundary as the rest of the tool.
 Sending real emails takes two things: a mail server to send through, and the
 right steps in the app.
 
-**1. Point Argus at a mail server.** Argus reads mail credentials from the
-environment, never from the database, so your password stays out of backups.
-On Windows the easy way is a local file:
+**1. Point Argus at a mail server.** The simplest way is in the app: go to
+**Settings, delivery**, enter your mail server (host, port, username, password,
+from address), and click **Send test email** to confirm it works. The password
+is stored encrypted, so it is never readable in the database or a backup. You
+need a mail relay to send through: your company's, or an email account's SMTP
+with an app password.
 
-1. In the `windows` folder, copy `argus.env.example` to `argus.env`.
-2. Fill in your mail server details (`ARGUS_SMTP_HOST`, user, password, from
-   address). Use your company relay, or an email account's SMTP with an app
-   password.
-3. Start Argus from the desktop icon. The launcher loads `argus.env` for you,
-   and it stays private (git ignores it).
-
-On Mac or Linux, set the same `ARGUS_SMTP_*` variables in your shell before
-starting Argus. Under Settings, "Phishing delivery", email shows **configured**
-once it is set.
+If you would rather not store it in the app at all, set `ARGUS_SMTP_*`
+environment variables instead; those take precedence. On Windows you can copy
+`windows/argus.env.example` to `windows/argus.env`, fill it in, and the desktop
+icon loads it on startup (that file is git-ignored). On Mac or Linux, export the
+same variables before starting Argus.
 
 **2. Launch, authorise, then send.** Launching a campaign does not send anything
 on its own. On the campaign page:
