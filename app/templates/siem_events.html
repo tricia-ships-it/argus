@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Events · SIEM · Argus{% endblock %}
+{% block page_label %}SIEM events{% endblock %}
+{% block body %}
+
+<div class="page-head">
+  <div>
+    <p class="crumb"><a href="{{ url_for('siem_alerts') }}">SIEM alerts</a> ›</p>
+    <h1>Events</h1>
+    <p class="lede">Every log event Argus has collected, newest first. {{ total }} stored. Use this to search raw activity, or import a file to get started.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn ghost" href="{{ url_for('siem_alerts') }}">← Alerts</a>
+  </div>
+</div>
+
+{% if can_manage %}
+<div class="panel">
+  <h2>Import a log or CSV file</h2>
+  <form method="post" action="{{ url_for('siem_import') }}" enctype="multipart/form-data" class="toolbar" style="margin:0">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="file" name="file" accept=".log,.txt,.json,.csv,application/json,text/csv" required style="flex:1">
+    <button class="btn" type="submit">Import events</button>
+  </form>
+  <p class="card-sub" style="margin-top:8px">Plain log lines, JSON lines, or a CSV with a header row. Argus works out the fields and raises any alerts the events match.</p>
+</div>
+{% endif %}
+
+<form class="toolbar" method="get" action="{{ url_for('siem_events') }}" style="margin:14px 0">
+  <input type="text" name="q" value="{{ q }}" placeholder="Search message, host, IP, user or destination" style="flex:1;min-width:180px">
+  <select name="type">
+    <option value="">Any type</option>
+    {% for t in event_types %}<option value="{{ t }}" {{ 'selected' if et==t }}>{{ t.replace('_',' ') }}</option>{% endfor %}
+  </select>
+  <select name="severity">
+    <option value="">Any severity</option>
+    {% for s in severities %}<option value="{{ s }}" {{ 'selected' if sev==s }}>{{ s }}</option>{% endfor %}
+  </select>
+  <button class="btn" type="submit">Filter</button>
+  {% if q or et or sev %}<a class="btn ghost" href="{{ url_for('siem_events') }}">Clear</a>{% endif %}
+</form>
+
+{% if not events %}
+<div class="empty"><h3>No events</h3><p>Nothing matches yet. Turn on a log source in Settings, or import a file above.</p></div>
+{% else %}
+<div class="table-scroll"><table class="grid">
+  <thead><tr>
+    <th>Time</th><th>Source host</th><th>Source IP</th><th>User</th>
+    <th>Destination</th><th>Action</th><th>Severity</th><th>Type</th><th>Message</th>
+  </tr></thead>
+  <tbody>
+    {% for e in events %}
+    <tr>
+      <td class="nowrap mono" style="font-size:11px">{{ (e.ts or e.received_at or '')[:19].replace('T',' ') }}</td>
+      <td class="mono">{{ e.source_host or '-' }}</td>
+      <td class="mono">{{ e.source_ip or '-' }}</td>
+      <td class="mono">{{ e.username or '-' }}</td>
+      <td class="mono">{{ e.dest or '-' }}</td>
+      <td class="nowrap">{{ e.action or '-' }}</td>
+      <td class="nowrap"><span class="risk {{ e.severity }}">{{ e.severity }}</span></td>
+      <td class="nowrap"><span class="pill">{{ e.event_type.replace('_',' ') }}</span></td>
+      <td style="max-width:360px">{{ e.message or '' }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table></div>
+<p class="card-sub" style="margin-top:8px">Showing the most recent {{ events|length }} of {{ total }}.</p>
+{% endif %}
+{% endblock %}

@@ -10,7 +10,8 @@ account.
     Windows:  waitress-serve --listen=0.0.0.0:8080 wsgi:app
     Linux:    gunicorn --bind 0.0.0.0:8080 wsgi:app
 """
-from app import app, init_db, _ensure_send_worker, _ensure_scan_scheduler
+from app import (app, init_db, _ensure_send_worker, _ensure_scan_scheduler,
+                 _ensure_syslog_listener)
 
 # Idempotent: creates the tables if they're missing. Returns True on a fresh
 # install (no accounts yet).
@@ -21,6 +22,8 @@ _setup_needed = init_db()
 _ensure_send_worker()
 # Start the recurring scan scheduler (network-only scans). Single-process only.
 _ensure_scan_scheduler()
+# Start the SIEM syslog listener if an admin enabled it. Single-process only.
+_ensure_syslog_listener()
 if _setup_needed:
     print("\n" + "=" * 64)
     print("  FIRST RUN, no accounts exist yet.")

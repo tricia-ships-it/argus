@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}{{ a.title }} · SIEM · Argus{% endblock %}
+{% block page_label %}SIEM alert{% endblock %}
+{% block body %}
+
+<div class="page-head">
+  <div>
+    <p class="crumb"><a href="{{ url_for('siem_alerts') }}">SIEM alerts</a> ›</p>
+    <h1 style="display:flex;align-items:center;gap:10px"><span class="risk {{ a.severity }}">{{ a.severity }}</span> {{ a.title }}</h1>
+    <p class="lede">{{ rule_labels.get(a.rule, a.rule) }}. Seen {{ a.count }} time(s), first {{ (a.first_seen or '')[:16].replace('T',' ') }}, last {{ (a.last_seen or '')[:16].replace('T',' ') }}.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn ghost" href="{{ url_for('siem_alerts') }}">← Back to queue</a>
+  </div>
+</div>
+
+<div class="detail-grid">
+  <div class="detail-main">
+    <div class="card">
+      <h3>Events in this alert</h3>
+      <p class="card-sub">The log events that raised or fed this alert, newest first.</p>
+      {% if not events %}
+      <div class="note">No individual events are linked (this alert came from a windowed rule).</div>
+      {% else %}
+      <div class="table-scroll"><table class="grid">
+        <thead><tr><th>Time</th><th>Source</th><th>User</th><th>Destination</th><th>Action</th><th>Severity</th><th>Message</th></tr></thead>
+        <tbody>
+          {% for e in events %}
+          <tr>
+            <td class="nowrap mono" style="font-size:11px">{{ (e.ts or e.received_at or '')[:19].replace('T',' ') }}</td>
+            <td class="mono">{{ e.source_host or e.source_ip or '-' }}</td>
+            <td class="mono">{{ e.username or '-' }}</td>
+            <td class="mono">{{ e.dest or '-' }}</td>
+            <td class="nowrap">{{ e.action or '-' }}</td>
+            <td class="nowrap"><span class="risk {{ e.severity }}">{{ e.severity }}</span></td>
+            <td style="max-width:360px">{{ e.message or '' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="detail-side">
+    <div class="card">
+      <h3>Triage</h3>
+      <div class="kv"><span>Status</span><b>{{ a.status|capitalize }}</b></div>
+      <div class="kv"><span>Owner</span><b>{{ a.owner_name or 'Unassigned' }}</b></div>
+      <div class="kv"><span>Source</span><b class="mono">{{ a.source_host or '-' }}</b></div>
+      {% if a.dest %}<div class="kv"><span>Destination</span><b class="mono">{{ a.dest }}</b></div>{% endif %}
+      {% if a.closed_by %}<div class="kv"><span>Closed by</span><b>{{ a.closed_by }}</b></div>{% endif %}
+
+      {% if can_manage %}
+      <div class="btn-row" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px">
+        {% for st, label in [('ack','Acknowledge'), ('escalated','Escalate'), ('closed','Close'), ('new','Reopen')] %}
+        {% if a.status != st %}
+        <form method="post" action="{{ url_for('siem_alert_action', aid=a.id) }}" style="display:inline">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="status">
+          <input type="hidden" name="status" value="{{ st }}">
+          <button class="btn {{ 'primary' if st=='escalated' else 'xs' }}" type="submit">{{ label }}</button>
+        </form>
+        {% endif %}
+        {% endfor %}
+      </div>
+
+      <form method="post" action="{{ url_for('siem_alert_action', aid=a.id) }}" class="stack" style="margin-top:14px">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="assign">
+        <div class="field">
+          <label for="owner">Assign to</label>
+          <select id="owner" name="owner_user_id">
+            <option value="">Unassigned</option>
+            {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if a.owner_user_id==u.id }}>{{ u.display_name }} ({{ u.username }})</option>{% endfor %}
+          </select>
+        </div>
+        <div><button class="btn" type="submit">Assign</button></div>
+      </form>
+
+      <form method="post" action="{{ url_for('siem_alert_action', aid=a.id) }}" class="stack" style="margin-top:12px">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="note">
+        <div class="field">
+          <label for="notes">Analyst notes</label>
+          <textarea id="notes" name="notes" rows="4" placeholder="What you found, what you decided, who you handed it to.">{{ a.notes or '' }}</textarea>
+        </div>
+        <div><button class="btn" type="submit">Save notes</button></div>
+      </form>
+      {% else %}
+      {% if a.notes %}<div class="note" style="margin-top:12px">{{ a.notes }}</div>{% endif %}
+      <p class="muted" style="margin-top:12px">You have read-only access. An editor or admin can triage this alert.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

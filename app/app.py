@@ -39,6 +39,8 @@ import delivery
 import sending
 import snapshots
 import zoho
+import siem
+from siem_listener import listener as syslog_listener
 import csv as _csv
 import json as _json
 import threading
@@ -72,7 +74,7 @@ import secrets as _secrets
 # Session-bound token, required on every state-changing (non-GET) request.
 # SameSite=Lax already blocks cross-site form POSTs; this token defends the
 # JSON/fetch endpoints and gives defence-in-depth against same-site attacks.
-CSRF_EXEMPT = set()  # none currently
+CSRF_EXEMPT = {"siem_ingest"}  # machine-to-machine log ingest, gated by a key
 
 
 def csrf_token():
@@ -305,6 +307,33 @@ def init_db():
             created_by TEXT, created_at TEXT,
             started_at TEXT, finished_at TEXT, last_error TEXT,
             FOREIGN KEY(campaign_id) REFERENCES phish_campaign(id)
+        );
+        CREATE TABLE IF NOT EXISTS siem_event (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT, received_at TEXT,
+            source_host TEXT, source_ip TEXT, username TEXT,
+            dest TEXT, action TEXT, severity TEXT, event_type TEXT,
+            message TEXT, raw TEXT, ingest_method TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_siem_event_ts ON siem_event(ts);
+        CREATE INDEX IF NOT EXISTS idx_siem_event_type ON siem_event(event_type);
+        CREATE INDEX IF NOT EXISTS idx_siem_event_src ON siem_event(source_ip);
+        CREATE TABLE IF NOT EXISTS siem_alert (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            rule TEXT, title TEXT, severity TEXT,
+            status TEXT DEFAULT 'new',
+            source_host TEXT, dest TEXT,
+            count INTEGER DEFAULT 1,
+            first_seen TEXT, last_seen TEXT,
+            owner_user_id INTEGER, notes TEXT,
+            closed_by TEXT, closed_at TEXT,
+            FOREIGN KEY(owner_user_id) REFERENCES users(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_siem_alert_status ON siem_alert(status);
+        CREATE TABLE IF NOT EXISTS siem_alert_event (
+            alert_id INTEGER, event_id INTEGER,
+            FOREIGN KEY(alert_id) REFERENCES siem_alert(id),
+            FOREIGN KEY(event_id) REFERENCES siem_event(id)
         );
         """
     )
@@ -991,8 +1020,14 @@ def _overview_metrics(db):
         "SELECT a.action, a.detail, a.created_at, u.display_name, u.username "
         "FROM activity a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 6").fetchall()
 
+    siem_open = scalar("SELECT COUNT(*) FROM siem_alert WHERE status IN ('new','ack','escalated')")
+    siem_crit = scalar("SELECT COUNT(*) FROM siem_alert WHERE status IN ('new','ack','escalated') "
+                       "AND severity IN ('Critical','High')")
+    siem_events = scalar("SELECT COUNT(*) FROM siem_event")
+
     return {
         "findings": t,
+        "siem": {"open": siem_open, "urgent": siem_crit, "events": siem_events},
         "by_status": agg["by_status"],
         "assets": {"total": a_total, "do_not_scan": a_noscan, "never_assessed": never_assessed},
         "threats": {"feed": feed_total, "kev": kev_total, "sources": src_enabled, "failing": src_fail},
@@ -1573,8 +1608,10 @@ def _enabled_frameworks(db, packs=None):
 def settings_page():
     db = get_db()
     section = request.args.get("section", "")
-    if section not in ("", "feeds", "frameworks", "delivery", "instance", "zoho"):
+    if section not in ("", "feeds", "frameworks", "delivery", "instance", "zoho", "siem"):
         section = ""
+    if section == "siem":
+        _siem_ingest_key(db)   # make sure a key exists to show
     sources = _all_sources(db)
     packs = _installed_packs(db)
     enabled_fw = set(_enabled_frameworks(db, packs))
@@ -1596,6 +1633,8 @@ def settings_page():
         last_update=get_setting(db, "ti_last_update", ""),
         feed_count=db.execute("SELECT COUNT(*) c FROM threat_feed").fetchone()["c"],
         delivery_status=delivery.provider_status(),
+        siem=_siem_cfg(db),
+        siem_events=db.execute("SELECT COUNT(*) c FROM siem_event").fetchone()["c"],
     )
 
 
@@ -3472,6 +3511,10 @@ def _scheduler_loop():
             _scheduler_tick()
         except Exception:
             pass
+        try:
+            _siem_tick()   # SIEM window detections + log retention
+        except Exception:
+            pass
         time.sleep(60)
 
 
@@ -3756,11 +3799,388 @@ def export_pdf():
     return send_file(bio, as_attachment=True, download_name=fname, mimetype="application/pdf")
 
 
+# ===========================================================================
+# SIEM, central log collection, detection and alert triage
+# ---------------------------------------------------------------------------
+# Fully defensive: Argus receives and classifies logs and raises alerts for an
+# analyst to work. It never acts on a host. Logs arrive four ways, all funnelled
+# through siem.normalise: a syslog listener, the /api/ingest HTTP endpoint, a
+# file or CSV import, and the host forwarder (which posts to /api/ingest).
+# ---------------------------------------------------------------------------
+def _siem_approved_set(db):
+    raw = get_setting(db, "siem_approved_dests", "") or ""
+    return {x.strip() for x in re.split(r"[,\n\r]+", raw) if x.strip()}
+
+
+def _siem_ingest_key(db, create=True):
+    key = get_setting(db, "siem_ingest_key", "")
+    if not key and create:
+        key = _secrets.token_urlsafe(24)
+        set_setting(db, "siem_ingest_key", key)
+        db.commit()
+    return key
+
+
+def _siem_cfg(db):
+    return {
+        "enabled": get_setting(db, "siem_enabled", "0") == "1",
+        "host": get_setting(db, "siem_host", "0.0.0.0"),
+        "port": _safe_port(get_setting(db, "siem_port", "5514"), default=5514),
+        "key": get_setting(db, "siem_ingest_key", ""),
+        "retention_days": _safe_port(get_setting(db, "siem_retention_days", "30"), default=30),
+        "threshold": _safe_port(get_setting(db, "siem_threshold", "5"), default=5),
+        "window_min": _safe_port(get_setting(db, "siem_window_min", "10"), default=10),
+        "approved": get_setting(db, "siem_approved_dests", "") or "",
+        "listener": syslog_listener.status(),
+    }
+
+
+def _siem_insert_event(db, ev):
+    cur = db.execute(
+        "INSERT INTO siem_event(ts, received_at, source_host, source_ip, username, "
+        "dest, action, severity, event_type, message, raw, ingest_method) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (ev["ts"], datetime.now().isoformat(timespec="seconds"), ev["source_host"],
+         ev["source_ip"], ev["username"], ev["dest"], ev["action"], ev["severity"],
+         ev["event_type"], ev["message"], ev["raw"], ev.get("ingest_method", "")))
+    return cur.lastrowid
+
+
+def _siem_raise_alert(db, rule, title, severity, source_host, dest, event_id=None,
+                      window_hours=24):
+    """Fold repeats into one open alert, keyed by rule+source+dest within a
+    window; otherwise start a new one. Keeps the queue readable."""
+    now = datetime.now()
+    since = (now - timedelta(hours=window_hours)).isoformat(timespec="seconds")
+    nowiso = now.isoformat(timespec="seconds")
+    row = db.execute(
+        "SELECT id FROM siem_alert WHERE rule=? AND IFNULL(source_host,'')=? "
+        "AND IFNULL(dest,'')=? AND status IN ('new','ack','escalated') "
+        "AND last_seen>=? ORDER BY id DESC LIMIT 1",
+        (rule, source_host or "", dest or "", since)).fetchone()
+    if row:
+        db.execute("UPDATE siem_alert SET count=count+1, last_seen=?, severity=? WHERE id=?",
+                   (nowiso, severity, row["id"]))
+        aid = row["id"]
+    else:
+        cur = db.execute(
+            "INSERT INTO siem_alert(rule, title, severity, status, source_host, dest, "
+            "count, first_seen, last_seen) VALUES (?,?,?,'new',?,?,1,?,?)",
+            (rule, title, severity, source_host or "", dest or "", nowiso, nowiso))
+        aid = cur.lastrowid
+    if event_id:
+        db.execute("INSERT INTO siem_alert_event(alert_id, event_id) VALUES (?,?)",
+                   (aid, event_id))
+    return aid
+
+
+def _siem_store_events(db, events, approved=None):
+    n_ev = n_al = 0
+    for ev in events:
+        eid = _siem_insert_event(db, ev)
+        n_ev += 1
+        for a in siem.event_alerts(ev, approved_dests=approved):
+            _siem_raise_alert(db, a["rule"], a["title"], a["severity"],
+                              ev.get("source_host"), ev.get("dest"), eid)
+            n_al += 1
+    db.commit()
+    return n_ev, n_al
+
+
+def _siem_listener_store(lines, peer_ip):
+    """Callback for the syslog listener. Runs in a listener thread, so it uses
+    its own database connection, like the scan scheduler."""
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    try:
+        approved = _siem_approved_set(db)
+        evs = [siem.normalise(ln, source_ip=peer_ip, ingest_method="syslog") for ln in lines]
+        _siem_store_events(db, evs, approved)
+    finally:
+        db.close()
+
+
+def _ensure_syslog_listener(db=None):
+    """Start or stop the syslog listener to match the saved setting."""
+    own = db is None
+    if own:
+        db = sqlite3.connect(DB_PATH)
+        db.row_factory = sqlite3.Row
+    try:
+        if get_setting(db, "siem_enabled", "0") == "1":
+            host = get_setting(db, "siem_host", "0.0.0.0")
+            port = _safe_port(get_setting(db, "siem_port", "5514"), default=5514)
+            ok, msg = syslog_listener.start(_siem_listener_store, host=host, port=port)
+            if not ok:
+                print(f"[siem] {msg}", flush=True)
+        else:
+            syslog_listener.stop()
+    finally:
+        if own:
+            db.close()
+
+
+def _siem_tick():
+    """Window detections and retention pruning. Own connection; thread-safe."""
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    try:
+        threshold = _safe_port(get_setting(db, "siem_threshold", "5"), default=5)
+        window = _safe_port(get_setting(db, "siem_window_min", "10"), default=10)
+        since = (datetime.now() - timedelta(minutes=window)).isoformat(timespec="seconds")
+        rows = db.execute(
+            "SELECT source_ip, source_host, COUNT(*) n FROM siem_event "
+            "WHERE event_type='auth_failure' AND received_at>=? "
+            "GROUP BY source_ip, source_host HAVING n>=?", (since, threshold)).fetchall()
+        for r in rows:
+            src = r["source_ip"] or r["source_host"] or "unknown"
+            _siem_raise_alert(db, "failed_login_burst",
+                              f"{r['n']} failed logins from {src}", "High",
+                              r["source_host"] or src, "", None, window_hours=1)
+        db.commit()
+        days = _safe_port(get_setting(db, "siem_retention_days", "30"), default=30)
+        if days > 0:
+            cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+            db.execute("DELETE FROM siem_alert_event WHERE event_id IN "
+                       "(SELECT id FROM siem_event WHERE received_at<?)", (cutoff,))
+            db.execute("DELETE FROM siem_event WHERE received_at<?", (cutoff,))
+            db.execute("DELETE FROM siem_alert WHERE status='closed' AND last_seen<?", (cutoff,))
+            db.commit()
+    except Exception:
+        pass
+    finally:
+        db.close()
+
+
+@app.route("/api/ingest", methods=["POST"])
+def siem_ingest():
+    """Machine-to-machine log ingest. Gated by the ingest key (header
+    X-Argus-Key or ?key=), not a session, so forwarders and scripts can post."""
+    db = get_db()
+    key = get_setting(db, "siem_ingest_key", "")
+    sent = request.headers.get("X-Argus-Key") or request.args.get("key", "")
+    if not key or sent != key:
+        return jsonify({"ok": False, "error": "invalid or missing ingest key"}), 401
+    approved = _siem_approved_set(db)
+    events = []
+    ctype = request.headers.get("Content-Type", "")
+    if "application/json" in ctype:
+        body = request.get_json(silent=True)
+        if isinstance(body, list):
+            recs = body
+        elif isinstance(body, dict) and isinstance(body.get("events"), list):
+            recs = body["events"]
+        elif isinstance(body, dict):
+            recs = [body]
+        else:
+            recs = []
+        for r in recs:
+            events.append(siem.normalise(r, source_ip=request.remote_addr or "",
+                                         ingest_method="http"))
+    else:
+        for ln in (request.get_data(as_text=True) or "").splitlines():
+            if ln.strip():
+                events.append(siem.normalise(ln, source_ip=request.remote_addr or "",
+                                             ingest_method="http"))
+    if not events:
+        return jsonify({"ok": True, "events": 0, "alerts": 0})
+    n_ev, n_al = _siem_store_events(db, events, approved)
+    return jsonify({"ok": True, "events": n_ev, "alerts": n_al})
+
+
+@app.route("/siem")
+@auth.login_required
+def siem_alerts():
+    db = get_db()
+    status = request.args.get("status", "open")
+    sev = request.args.get("severity", "")
+    q = (request.args.get("q", "") or "").strip()
+    where, params = [], []
+    if status == "open":
+        where.append("status IN ('new','ack','escalated')")
+    elif status in ("new", "ack", "escalated", "closed"):
+        where.append("status=?")
+        params.append(status)
+    if sev in siem.SEVERITIES:
+        where.append("a.severity=?")
+        params.append(sev)
+    if q:
+        where.append("(a.title LIKE ? OR a.source_host LIKE ? OR a.dest LIKE ?)")
+        params += [f"%{q}%"] * 3
+    sql = ("SELECT a.*, u.display_name AS owner_name FROM siem_alert a "
+           "LEFT JOIN users u ON u.id=a.owner_user_id")
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += (" ORDER BY CASE a.status WHEN 'escalated' THEN 0 WHEN 'new' THEN 1 "
+            "WHEN 'ack' THEN 2 ELSE 3 END, "
+            "CASE a.severity WHEN 'Critical' THEN 0 WHEN 'High' THEN 1 "
+            "WHEN 'Medium' THEN 2 WHEN 'Low' THEN 3 ELSE 4 END, a.last_seen DESC LIMIT 500")
+    alerts = [dict(r) for r in db.execute(sql, params)]
+    counts = {k: db.execute("SELECT COUNT(*) FROM siem_alert WHERE status=?", (k,)).fetchone()[0]
+              for k in ("new", "ack", "escalated", "closed")}
+    counts["open"] = counts["new"] + counts["ack"] + counts["escalated"]
+    ev_total = db.execute("SELECT COUNT(*) FROM siem_event").fetchone()[0]
+    return render_template(
+        "siem_alerts.html", alerts=alerts, status=status, sev=sev, q=q, counts=counts,
+        severities=siem.SEVERITIES, rule_labels=siem.RULE_LABELS, cfg=_siem_cfg(db),
+        ev_total=ev_total, can_manage=auth.can_import_or_scan(auth.current_user(db)))
+
+
+@app.route("/siem/alert/<int:aid>")
+@auth.login_required
+def siem_alert_detail(aid):
+    db = get_db()
+    a = db.execute(
+        "SELECT a.*, u.display_name AS owner_name FROM siem_alert a "
+        "LEFT JOIN users u ON u.id=a.owner_user_id WHERE a.id=?", (aid,)).fetchone()
+    if not a:
+        abort(404)
+    events = [dict(r) for r in db.execute(
+        "SELECT e.* FROM siem_event e JOIN siem_alert_event ae ON ae.event_id=e.id "
+        "WHERE ae.alert_id=? ORDER BY e.id DESC LIMIT 200", (aid,))]
+    users = db.execute(
+        "SELECT id, display_name, username FROM users WHERE active=1 ORDER BY display_name").fetchall()
+    return render_template(
+        "siem_alert_detail.html", a=dict(a), events=events, users=users,
+        rule_labels=siem.RULE_LABELS,
+        can_manage=auth.can_import_or_scan(auth.current_user(db)))
+
+
+@app.route("/siem/alert/<int:aid>/action", methods=["POST"])
+@auth.role_required("admin", "editor")
+def siem_alert_action(aid):
+    db = get_db()
+    me = auth.current_user(db)
+    a = db.execute("SELECT * FROM siem_alert WHERE id=?", (aid,)).fetchone()
+    if not a:
+        abort(404)
+    act = request.form.get("action", "")
+    if act == "status":
+        st = request.form.get("status", "")
+        if st in ("new", "ack", "escalated", "closed"):
+            if st == "closed":
+                db.execute("UPDATE siem_alert SET status=?, closed_by=?, closed_at=? WHERE id=?",
+                           (st, me["username"], datetime.now().isoformat(timespec="seconds"), aid))
+            else:
+                db.execute("UPDATE siem_alert SET status=?, closed_by=NULL, closed_at=NULL WHERE id=?",
+                           (st, aid))
+            auth.log_activity(db, me["id"], None, "siem", f"alert #{aid} set to {st}")
+    elif act == "assign":
+        uid = request.form.get("owner_user_id") or ""
+        uid = int(uid) if uid.isdigit() else None
+        db.execute("UPDATE siem_alert SET owner_user_id=? WHERE id=?", (uid, aid))
+        if uid and uid != me["id"]:
+            try:
+                notifications.create(db, uid, "SIEM alert assigned to you",
+                                     a["title"], url_for("siem_alert_detail", aid=aid), "siem")
+            except Exception:
+                pass
+        auth.log_activity(db, me["id"], None, "siem", f"alert #{aid} reassigned")
+    elif act == "note":
+        note = (request.form.get("notes", "") or "").strip()[:4000]
+        db.execute("UPDATE siem_alert SET notes=? WHERE id=?", (note, aid))
+    db.commit()
+    flash("Alert updated.")
+    return redirect(url_for("siem_alert_detail", aid=aid))
+
+
+@app.route("/siem/events")
+@auth.login_required
+def siem_events():
+    db = get_db()
+    et = request.args.get("type", "")
+    sev = request.args.get("severity", "")
+    q = (request.args.get("q", "") or "").strip()
+    where, params = [], []
+    if et in siem.EVENT_TYPES:
+        where.append("event_type=?")
+        params.append(et)
+    if sev in siem.SEVERITIES:
+        where.append("severity=?")
+        params.append(sev)
+    if q:
+        where.append("(message LIKE ? OR source_host LIKE ? OR source_ip LIKE ? "
+                     "OR username LIKE ? OR dest LIKE ?)")
+        params += [f"%{q}%"] * 5
+    sql = "SELECT * FROM siem_event"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY id DESC LIMIT 300"
+    events = [dict(r) for r in db.execute(sql, params)]
+    total = db.execute("SELECT COUNT(*) FROM siem_event").fetchone()[0]
+    return render_template(
+        "siem_events.html", events=events, total=total, et=et, sev=sev, q=q,
+        event_types=siem.EVENT_TYPES, severities=siem.SEVERITIES,
+        can_manage=auth.can_import_or_scan(auth.current_user(db)))
+
+
+@app.route("/siem/import", methods=["POST"])
+@auth.role_required("admin", "editor")
+def siem_import():
+    db = get_db()
+    me = auth.current_user(db)
+    f = request.files.get("file")
+    if not f or not f.filename:
+        flash("Choose a log, JSON or CSV file to import.")
+        return redirect(url_for("siem_events"))
+    blob = f.read(8 * 1024 * 1024 + 1)
+    if len(blob) > 8 * 1024 * 1024:
+        flash("That file is too large to import here (max 8 MB).")
+        return redirect(url_for("siem_events"))
+    text = blob.decode("utf-8", "replace")
+    approved = _siem_approved_set(db)
+    if f.filename.lower().endswith(".csv"):
+        events = siem.rows_from_csv(text)
+    else:
+        events = [siem.normalise(ln, ingest_method="import")
+                  for ln in text.splitlines() if ln.strip()]
+    if not events:
+        flash("No events found in that file.")
+        return redirect(url_for("siem_events"))
+    n_ev, n_al = _siem_store_events(db, events, approved)
+    auth.log_activity(db, me["id"], None, "siem",
+                      f"imported {n_ev} events from {f.filename}")
+    flash(f"Imported {n_ev} event(s). {n_al} alert(s) raised.")
+    return redirect(url_for("siem_events"))
+
+
+@app.route("/settings/siem", methods=["POST"])
+@auth.role_required("admin")
+def settings_siem():
+    db = get_db()
+    me = auth.current_user(db)
+    set_setting(db, "siem_enabled", "1" if request.form.get("siem_enabled") else "0")
+    set_setting(db, "siem_host", (request.form.get("siem_host", "0.0.0.0") or "0.0.0.0").strip())
+    set_setting(db, "siem_port", str(_safe_port(request.form.get("siem_port", "5514"), default=5514)))
+    set_setting(db, "siem_retention_days", str(_safe_port(request.form.get("siem_retention_days", "30"), default=30)))
+    set_setting(db, "siem_threshold", str(_safe_port(request.form.get("siem_threshold", "5"), default=5)))
+    set_setting(db, "siem_window_min", str(_safe_port(request.form.get("siem_window_min", "10"), default=10)))
+    set_setting(db, "siem_approved_dests", (request.form.get("siem_approved_dests", "") or "").strip()[:4000])
+    db.commit()
+    _ensure_syslog_listener(db)
+    auth.log_activity(db, me["id"], None, "settings", "updated SIEM settings")
+    flash("SIEM settings saved.")
+    return redirect(url_for("settings_page", section="siem"))
+
+
+@app.route("/settings/siem/key", methods=["POST"])
+@auth.role_required("admin")
+def settings_siem_key():
+    db = get_db()
+    me = auth.current_user(db)
+    set_setting(db, "siem_ingest_key", _secrets.token_urlsafe(24))
+    db.commit()
+    auth.log_activity(db, me["id"], None, "settings", "rotated the SIEM ingest key")
+    flash("New ingest key generated.")
+    return redirect(url_for("settings_page", section="siem"))
+
+
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
     setup_needed = init_db()
     _ensure_send_worker()   # resume scheduled / interrupted send jobs
     _ensure_scan_scheduler()  # recurring network-only scans
+    _ensure_syslog_listener()  # SIEM syslog receiver, if enabled in Settings
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=5000)
