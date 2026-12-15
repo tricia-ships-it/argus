@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}SIEM alerts · Argus{% endblock %}
+{% block page_label %}SIEM{% endblock %}
+{% block body %}
+
+<div class="page-head">
+  <div>
+    <h1>SIEM alerts</h1>
+    <p class="lede">Noteworthy events from across your network, folded into one queue to work through. Acknowledge, escalate, or close each one, and hand it to an owner.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn ghost" href="{{ url_for('siem_events') }}">Browse events ({{ ev_total }})</a>
+    {% if is_admin %}<a class="btn" href="{{ url_for('settings_page', section='siem') }}">Log sources</a>{% endif %}
+  </div>
+</div>
+
+{% if not cfg.enabled and ev_total == 0 %}
+<div class="notice-banner warn">
+  <div class="nb-icon">ⓘ</div>
+  <div>
+    <b>No logs are coming in yet.</b>
+    <div class="muted" style="margin-top:4px">Turn on a log source to start collecting: the syslog listener, the HTTP ingest key for the host forwarder, or a one-off file import.
+      {% if is_admin %}<a href="{{ url_for('settings_page', section='siem') }}">Set up log sources →</a>{% else %}Ask an admin to set up log sources.{% endif %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="stats sevfilter" title="Filter by status">
+  <a class="stat {{ 'active' if status=='open' }}" href="{{ url_for('siem_alerts') }}?status=open"><div class="n count" data-count="{{ counts.open }}">{{ counts.open }}</div><div class="l">Open</div></a>
+  <a class="stat {{ 'active' if status=='escalated' }}" style="--accent:var(--crit)" href="{{ url_for('siem_alerts') }}?status=escalated"><div class="n count" data-count="{{ counts.escalated }}">{{ counts.escalated }}</div><div class="l">Escalated</div></a>
+  <a class="stat {{ 'active' if status=='new' }}" style="--accent:var(--high)" href="{{ url_for('siem_alerts') }}?status=new"><div class="n count" data-count="{{ counts.new }}">{{ counts.new }}</div><div class="l">New</div></a>
+  <a class="stat {{ 'active' if status=='ack' }}" style="--accent:var(--med)" href="{{ url_for('siem_alerts') }}?status=ack"><div class="n count" data-count="{{ counts.ack }}">{{ counts.ack }}</div><div class="l">Acknowledged</div></a>
+  <a class="stat {{ 'active' if status=='closed' }}" style="--accent:var(--low)" href="{{ url_for('siem_alerts') }}?status=closed"><div class="n count" data-count="{{ counts.closed }}">{{ counts.closed }}</div><div class="l">Closed</div></a>
+</div>
+
+<form class="toolbar" method="get" action="{{ url_for('siem_alerts') }}" style="margin:14px 0">
+  <input type="hidden" name="status" value="{{ status }}">
+  <input type="text" name="q" value="{{ q }}" placeholder="Search title, host or destination" style="flex:1;min-width:180px">
+  <select name="severity">
+    <option value="">Any severity</option>
+    {% for s in severities %}<option value="{{ s }}" {{ 'selected' if sev==s }}>{{ s }}</option>{% endfor %}
+  </select>
+  <button class="btn" type="submit">Filter</button>
+  {% if q or sev %}<a class="btn ghost" href="{{ url_for('siem_alerts') }}?status={{ status }}">Clear</a>{% endif %}
+</form>
+
+{% if not alerts %}
+<div class="empty"><h3>Nothing in this view</h3><p>No alerts match. When events come in and match a rule, they land here.</p></div>
+{% else %}
+<div class="table-scroll"><table class="grid">
+  <thead><tr>
+    <th>Severity</th><th>Alert</th><th>Source</th><th>Destination</th>
+    <th>Seen</th><th>Last seen</th><th>Status</th><th>Owner</th><th></th>
+  </tr></thead>
+  <tbody>
+    {% for a in alerts %}
+    <tr>
+      <td class="nowrap"><span class="risk {{ a.severity }}">{{ a.severity }}</span></td>
+      <td>
+        <a href="{{ url_for('siem_alert_detail', aid=a.id) }}"><strong>{{ a.title }}</strong></a>
+        <div class="muted" style="font-size:11px">{{ rule_labels.get(a.rule, a.rule) }}</div>
+      </td>
+      <td class="mono">{{ a.source_host or '-' }}</td>
+      <td class="mono">{{ a.dest or '-' }}</td>
+      <td class="nowrap">{{ a.count }}×</td>
+      <td class="nowrap mono" style="font-size:11px">{{ (a.last_seen or '')[:16].replace('T',' ') }}</td>
+      <td class="nowrap">
+        {% if a.status == 'escalated' %}<span class="risk High">Escalated</span>
+        {% elif a.status == 'new' %}<span class="risk Medium">New</span>
+        {% elif a.status == 'ack' %}<span class="pill">Acknowledged</span>
+        {% else %}<span class="muted">Closed</span>{% endif %}
+      </td>
+      <td class="nowrap">{{ a.owner_name or '-' }}</td>
+      <td class="nowrap"><a class="btn xs" href="{{ url_for('siem_alert_detail', aid=a.id) }}">Open</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+{% endblock %}

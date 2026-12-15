@@ -41,6 +41,10 @@
     <div class="ov-kpi-n count" data-count="{{ f.breached }}">{{ f.breached }}</div>
     <div class="ov-kpi-l">SLA breached</div>
   </a>
+  <a class="card ov-kpi" href="{{ url_for('siem_alerts') }}">
+    <div class="ov-kpi-n count" data-count="{{ m.siem.open }}">{{ m.siem.open }}</div>
+    <div class="ov-kpi-l">Open SIEM alerts{% if m.siem.urgent %} · {{ m.siem.urgent }} urgent{% endif %}</div>
+  </a>
   <div class="card ov-kpi">
     <div class="ov-kpi-n" style="color:var(--met)">{{ f.remediation_rate }}%</div>
     <div class="ov-kpi-l">Remediation rate</div>
