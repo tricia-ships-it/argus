@@ -99,6 +99,9 @@
       { ic: "✓", label: "Compliance coverage", sub: "", href: url("compliance") },
       { ic: "⚠", label: "Threat intelligence", sub: "", href: url("threatintel") },
       { ic: "✉", label: "Phishing awareness", sub: "", href: url("phishing") },
+      { ic: "◉", label: "SIEM overview", sub: "", href: url("siem_overview") },
+      { ic: "◈", label: "SIEM alerts", sub: "", href: url("siem") },
+      { ic: "▤", label: "SIEM events", sub: "", href: url("siem_events") },
       { ic: "⌁", label: "Activity feed", sub: "g a", href: url("activity") },
     ];
     if (window.__ROUTES && window.__ROUTES.settings)
@@ -108,6 +111,7 @@
       cmds.push({ ic: "⊹", label: "Run a scan", sub: "", href: url("scan_page") });
       cmds.push({ ic: "↥", label: "Import scan results", sub: "", href: url("import_scan") });
       cmds.push({ ic: "☖", label: "Asset owners", sub: "", href: url("owners") });
+      cmds.push({ ic: "☰", label: "SIEM detection rules", sub: "", href: url("siem_rules") });
     }
     if (window.__IS_ADMIN) cmds.push({ ic: "✦", label: "Admin console", sub: "", href: url("users") });
     cmds.push({ ic: "◐", label: "Toggle light / dark theme", sub: "t", action: toggleTheme });
