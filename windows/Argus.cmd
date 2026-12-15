@@ -7,6 +7,14 @@ rem ============================================================
 title Argus
 setlocal
 
+rem Load local settings (mail server, base URL) from argus.env if you created one.
+rem Lines look like NAME=value. Lines starting with # are ignored. This keeps your
+rem mail password in a private local file, never in the Argus database.
+if exist "%~dp0argus.env" (
+  echo Loading settings from argus.env ...
+  for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%~dp0argus.env") do set "%%A=%%B"
+)
+
 rem Go to the app folder (this file lives in the "windows" folder next to "app")
 cd /d "%~dp0\..\app"
 
