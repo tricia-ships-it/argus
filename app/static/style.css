@@ -161,6 +161,13 @@ input::placeholder, textarea::placeholder { color: var(--ink-faint); }
 .um-btn:hover { color: var(--ink); border-color: var(--accent-dim); background: var(--panel); }
 .um-ic { width: 15px; height: 15px; display: block; }
 .um-kbd { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); letter-spacing: .3px; white-space: nowrap; }
+/* Search is icon-only; the Ctrl K hint appears as a small tooltip on hover. */
+.cmdk-chip { position: relative; }
+.cmdk-chip .cmdk-hint { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  background: var(--panel); border: 1px solid var(--line); color: var(--ink-dim);
+  padding: 3px 7px; border-radius: 6px; opacity: 0; pointer-events: none;
+  transition: opacity .12s ease; z-index: 60; }
+.cmdk-chip:hover .cmdk-hint, .cmdk-chip:focus-visible .cmdk-hint { opacity: 1; }
 .um-div { width: 1px; height: 26px; background: var(--line); flex-shrink: 0; }
 .um-acct { position: relative; }
 .um-account { display: flex; align-items: center; gap: 9px; background: none; border: 0; cursor: pointer;
