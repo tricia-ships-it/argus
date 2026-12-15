@@ -309,20 +309,59 @@ X-Argus-Key: {{ siem.key or '(generate a key below)' }}</pre>
 
     {% if section in ['', 'delivery'] %}
     <div class="card">
-      <h3>Phishing delivery providers</h3>
-      <p class="card-sub">For automated phishing-awareness sends. Argus reads provider credentials from the <b>server environment only</b>, never through this page, so secrets stay out of the database and its backups. Set the variables below on the host, then restart Argus.</p>
+      <h3>Mail server (for phishing-awareness emails)</h3>
       <div class="prov-row">
         <span class="src-name">Email (SMTP)</span>
         {% if delivery_status.email %}<span class="risk Low sm">configured</span>{% else %}<span class="muted">not set</span>{% endif %}
       </div>
-      <pre class="envblock">ARGUS_BASE_URL=https://argus.yourco.example   # used in tracked links
-ARGUS_SMTP_HOST=mail.yourco.example
-ARGUS_SMTP_PORT=587
-ARGUS_SMTP_USER=drills@yourco.example
-ARGUS_SMTP_PASS=••••••
-ARGUS_SMTP_FROM=it-servicedesk@yourco.example
-ARGUS_SMTP_FROM_NAME=IT Service Desk</pre>
-      <div class="prov-row">
+      <p class="card-sub">Enter the mail server Argus should send through. The password is stored encrypted, so it is not readable in the database or a backup. You need a mail relay, your company's, or an email account's SMTP with an app password.</p>
+      {% if smtp_env %}<p class="card-sub"><b>Note:</b> some fields are currently set by environment variables ({{ smtp_env|join(', ') }}) and those override what you type here.</p>{% endif %}
+
+      <form method="post" action="{{ url_for('settings_delivery') }}" class="stack">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div class="grid-2">
+          <div class="field">
+            <label for="m-host">Server (host)</label>
+            <input type="text" id="m-host" name="smtp_host" value="{{ smtp.host }}" placeholder="mail.yourcompany.example">
+          </div>
+          <div class="field">
+            <label for="m-port">Port</label>
+            <input type="text" id="m-port" name="smtp_port" value="{{ smtp.port }}" placeholder="587">
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="m-user">Username</label>
+            <input type="text" id="m-user" name="smtp_user" value="{{ smtp.user }}" placeholder="awareness@yourcompany.example" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="m-pass">Password</label>
+            <input type="password" id="m-pass" name="smtp_pass" value="" placeholder="{{ '•••••• (leave blank to keep)' if smtp_pass_set else 'your SMTP or app password' }}" autocomplete="new-password">
+            {% if smtp_pass_set %}<label class="chk" style="margin-top:4px"><input type="checkbox" name="clear_pass" value="1"> <span class="muted">Remove the stored password</span></label>{% endif %}
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="m-from">From address</label>
+            <input type="text" id="m-from" name="smtp_from" value="{{ smtp.from_addr }}" placeholder="it-servicedesk@yourcompany.example">
+          </div>
+          <div class="field">
+            <label for="m-fromname">From name</label>
+            <input type="text" id="m-fromname" name="smtp_from_name" value="{{ smtp.from_name }}" placeholder="IT Service Desk">
+          </div>
+        </div>
+        <label class="chk"><input type="checkbox" name="smtp_starttls" value="1" {{ 'checked' if smtp.starttls }}> <span>Use STARTTLS (on for port 587)</span></label>
+        <div><button class="btn primary" type="submit">Save mail server</button></div>
+      </form>
+
+      <form method="post" action="{{ url_for('settings_delivery_test') }}" class="toolbar" style="margin-top:12px">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="email" name="to" placeholder="you@yourcompany.example" style="flex:1" {% if not delivery_status.email %}disabled{% endif %}>
+        <button class="btn" type="submit" {% if not delivery_status.email %}disabled{% endif %}>Send test email</button>
+      </form>
+      <p class="card-sub" style="margin-top:6px">Advanced: you can also set <span class="mono">ARGUS_SMTP_*</span> environment variables (or a <span class="mono">windows/argus.env</span> file) instead; those take precedence over this form.</p>
+
+      <div class="prov-row" style="margin-top:16px">
         <span class="src-name">SMS / WhatsApp (Twilio)</span>
         <span>
           {% if delivery_status.sms %}<span class="risk Low sm">SMS</span>{% endif %}
