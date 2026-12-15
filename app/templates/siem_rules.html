@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Detection rules · SIEM · Argus{% endblock %}
+{% block page_label %}SIEM rules{% endblock %}
+{% block body %}
+
+<div class="page-head">
+  <div>
+    <p class="crumb"><a href="{{ url_for('siem_alerts') }}">SIEM alerts</a> ›</p>
+    <h1>Detection rules</h1>
+    <p class="lede">Argus ships with a set of built-in rules. You can add your own here: pick a field, what it should match, and how many times it must happen before an alert is raised.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn ghost" href="{{ url_for('siem_alerts') }}">← Alerts</a>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Add a rule</h2>
+  <form method="post" action="{{ url_for('siem_rules_add') }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="field">
+      <label for="r-name">Rule name</label>
+      <input type="text" id="r-name" name="name" placeholder="e.g. Access to payroll server" maxlength="160" required>
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label for="r-field">When this field</label>
+        <select id="r-field" name="field">
+          {% for f in fields %}<option value="{{ f }}">{{ f.replace('_',' ') }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="r-op">Match type</label>
+        <select id="r-op" name="op">
+          {% for k, label in ops.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label for="r-value">This value</label>
+      <input type="text" id="r-value" name="value" placeholder="e.g. payroll.local" maxlength="200" required>
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label for="r-count">Raise an alert after</label>
+        <input type="text" id="r-count" name="min_count" value="1">
+        <span class="muted" style="font-size:12px">times. Leave at 1 to alert on every match. More than 1 makes it a correlation rule (counts per source).</span>
+      </div>
+      <div class="field">
+        <label for="r-window">Within (minutes)</label>
+        <input type="text" id="r-window" name="window_min" value="10">
+        <span class="muted" style="font-size:12px">Only used when the count is more than 1.</span>
+      </div>
+    </div>
+    <div class="field">
+      <label for="r-sev">Alert severity</label>
+      <select id="r-sev" name="severity">
+        {% for s in severities %}<option value="{{ s }}" {{ 'selected' if s=='Medium' }}>{{ s }}</option>{% endfor %}
+      </select>
+    </div>
+    <div><button class="btn primary" type="submit">Add rule</button></div>
+  </form>
+</div>
+
+<h2 class="subhead" style="margin-top:18px">Your rules</h2>
+{% if not rules %}
+<div class="empty"><h3>No custom rules yet</h3><p>Add one above. The built-in rules keep working regardless.</p></div>
+{% else %}
+<div class="table-scroll"><table class="grid">
+  <thead><tr><th>Name</th><th>Condition</th><th>Threshold</th><th>Severity</th><th>State</th><th></th></tr></thead>
+  <tbody>
+    {% for r in rules %}
+    <tr {% if not r.enabled %}style="opacity:.55"{% endif %}>
+      <td><strong>{{ r.name }}</strong></td>
+      <td class="mono" style="font-size:12px">{{ r.field.replace('_',' ') }} {{ ops.get(r.op, r.op) }} "{{ r.value }}"</td>
+      <td class="nowrap">{% if r.min_count > 1 %}{{ r.min_count }}× in {{ r.window_min }}m{% else %}every match{% endif %}</td>
+      <td class="nowrap"><span class="risk {{ r.severity }}">{{ r.severity }}</span></td>
+      <td class="nowrap">
+        <form method="post" action="{{ url_for('siem_rules_toggle', rid=r.id) }}" style="display:inline">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button class="btn xs ghost" type="submit">{{ 'On' if r.enabled else 'Off' }}</button>
+        </form>
+      </td>
+      <td class="nowrap">
+        <form method="post" action="{{ url_for('siem_rules_delete', rid=r.id) }}" style="display:inline"
+              onsubmit="return confirm('Delete the rule {{ r.name }}?')">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button class="btn xs ghost danger" type="submit">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+
+<h2 class="subhead" style="margin-top:18px">Built-in rules</h2>
+<p class="card-sub">These always run. They cannot be edited, but they are what gives you detection out of the box.</p>
+<ul class="plain-list">
+  {% for key, label in builtin.items() %}
+  <li class="src-row"><span class="src-body"><span class="src-name">{{ label }}</span></span></li>
+  {% endfor %}
+</ul>
+{% endblock %}

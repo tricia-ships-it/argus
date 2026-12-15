@@ -9,7 +9,9 @@
     <p class="lede">Noteworthy events from across your network, folded into one queue to work through. Acknowledge, escalate, or close each one, and hand it to an owner.</p>
   </div>
   <div class="head-actions">
-    <a class="btn ghost" href="{{ url_for('siem_events') }}">Browse events ({{ ev_total }})</a>
+    <a class="btn ghost" href="{{ url_for('siem_dashboard') }}">Overview</a>
+    <a class="btn ghost" href="{{ url_for('siem_events') }}">Events ({{ ev_total }})</a>
+    {% if can_manage %}<a class="btn ghost" href="{{ url_for('siem_rules') }}">Rules</a>{% endif %}
     {% if is_admin %}<a class="btn" href="{{ url_for('settings_page', section='siem') }}">Log sources</a>{% endif %}
   </div>
 </div>
@@ -59,7 +61,7 @@
       <td class="nowrap"><span class="risk {{ a.severity }}">{{ a.severity }}</span></td>
       <td>
         <a href="{{ url_for('siem_alert_detail', aid=a.id) }}"><strong>{{ a.title }}</strong></a>
-        <div class="muted" style="font-size:11px">{{ rule_labels.get(a.rule, a.rule) }}</div>
+        <div class="muted" style="font-size:11px">{{ rule_labels.get(a.rule, 'Custom rule' if a.rule.startswith('custom:') else a.rule) }}</div>
       </td>
       <td class="mono">{{ a.source_host or '-' }}</td>
       <td class="mono">{{ a.dest or '-' }}</td>
