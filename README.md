@@ -188,13 +188,44 @@ Everything here is receive-only. Argus reads and classifies logs. It never
 reaches back to a host, which keeps the SIEM inside the same assessment-only
 boundary as the rest of the tool.
 
+## Sending phishing-awareness emails
+
+Sending real emails takes two things: a mail server to send through, and the
+right steps in the app.
+
+**1. Point Argus at a mail server.** The simplest way is in the app: go to
+**Settings, delivery**, enter your mail server (host, port, username, password,
+from address), and click **Send test email** to confirm it works. The password
+is stored encrypted, so it is never readable in the database or a backup. You
+need a mail relay to send through: your company's, or an email account's SMTP
+with an app password.
+
+If you would rather not store it in the app at all, set `ARGUS_SMTP_*`
+environment variables instead; those take precedence. On Windows you can copy
+`windows/argus.env.example` to `windows/argus.env`, fill it in, and the desktop
+icon loads it on startup (that file is git-ignored). On Mac or Linux, export the
+same variables before starting Argus.
+
+**2. Launch, authorise, then send.** Launching a campaign does not send anything
+on its own. On the campaign page:
+
+1. **Launch** the campaign (marks it Active).
+2. **Record your authorisation** (you confirm these are people you are allowed
+   to test).
+3. Optionally **send a test to yourself** first.
+4. **Queue send**. Argus then delivers the emails in the background, paced, and
+   clicks show up on the campaign page as they happen.
+
+The send button stays disabled until a mail server is configured, so if it is
+greyed out, finish step 1 above first.
+
 ## Repository layout
 
 | Path | What it is |
 |---|---|
 | `app/` | The Flask application (the whole platform). See `app/README.md` for setup, roles and deployment. |
 | `app/feedsync.py` | Standalone, fetch-only threat-feed downloader for air-gapped import. |
-| `windows/` | Windows launcher and the one-click helper that adds an Argus icon to your Desktop, Start menu and taskbar. |
+| `windows/` | Windows launcher and the one-click icon helper. `argus.env.example` is the template for local settings like the mail server (copy to `argus.env`). |
 | `frameworks/` | `catalogue.json`, the shared compliance framework packs people can pull into Argus or contribute their own country to. |
 | `app/siem.py`, `app/siem_listener.py` | Log normalisation and detection, and the syslog receiver, for the SIEM. |
 | `forwarder/` | Small host log forwarders (Windows PowerShell and Linux/macOS Python) that send logs to the SIEM, with their own README. |

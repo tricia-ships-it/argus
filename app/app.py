@@ -13,6 +13,8 @@ Bind to the internal interface for team access, e.g.:
     python app.py --host 10.0.0.5 --port 8080
 """
 import argparse
+import base64
+import hashlib
 import io
 import os
 import re
@@ -1656,7 +1658,10 @@ def settings_page():
         ti_proxy=get_setting(db, "ti_proxy", "") or "",
         last_update=get_setting(db, "ti_last_update", ""),
         feed_count=db.execute("SELECT COUNT(*) c FROM threat_feed").fetchone()["c"],
-        delivery_status=delivery.provider_status(),
+        delivery_status=_provider_status(db),
+        smtp=_db_smtp_config(db),
+        smtp_pass_set=bool(get_setting(db, "smtp_pass_enc", "")),
+        smtp_env=_mail_env_overrides(),
         siem=_siem_cfg(db),
         siem_events=db.execute("SELECT COUNT(*) c FROM siem_event").fetchone()["c"],
     )
@@ -2052,11 +2057,86 @@ def _classify_recipient_fields(parts):
     return out
 
 
+# --- mail server settings, stored in the database with the password encrypted ---
+# New users set the mail server from the Settings page. The password is kept
+# encrypted at rest with a key derived from the app secret, so a database file
+# or backup never exposes it in the clear. Environment variables still work and
+# take precedence, for anyone who prefers a secrets manager.
+def _mail_fernet():
+    from cryptography.fernet import Fernet
+    key = app.secret_key
+    if isinstance(key, str):
+        key = key.encode()
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(key).digest()))
+
+
+def _mail_encrypt(plain):
+    if not plain:
+        return ""
+    return _mail_fernet().encrypt(plain.encode()).decode()
+
+
+def _mail_decrypt(token):
+    if not token:
+        return ""
+    try:
+        return _mail_fernet().decrypt(token.encode()).decode()
+    except Exception:
+        return ""
+
+
+def _db_smtp_config(db):
+    """The effective SMTP config: database settings, with any ARGUS_SMTP_* env
+    var overriding its field."""
+    def s(key, default=""):
+        v = get_setting(db, key, None)
+        return v if v not in (None, "") else default
+
+    host = os.environ.get("ARGUS_SMTP_HOST") or s("smtp_host")
+    user = os.environ.get("ARGUS_SMTP_USER") or s("smtp_user")
+    from_addr = (os.environ.get("ARGUS_SMTP_FROM") or os.environ.get("ARGUS_SMTP_USER")
+                 or s("smtp_from") or user)
+    pw = os.environ.get("ARGUS_SMTP_PASS") or _mail_decrypt(s("smtp_pass_enc"))
+    try:
+        port = int(os.environ.get("ARGUS_SMTP_PORT") or s("smtp_port", "587") or 587)
+    except ValueError:
+        port = 587
+    from_name = os.environ.get("ARGUS_SMTP_FROM_NAME") or s("smtp_from_name") or "IT Service Desk"
+    tls_env = os.environ.get("ARGUS_SMTP_STARTTLS")
+    if tls_env is not None:
+        starttls = tls_env not in ("0", "false", "no")
+    else:
+        starttls = s("smtp_starttls", "1") not in ("0", "false", "no")
+    return {"host": host, "port": port, "user": user, "password": pw,
+            "from_addr": from_addr, "from_name": from_name, "starttls": starttls}
+
+
+def _mail_env_overrides():
+    """Which SMTP fields are currently pinned by environment variables."""
+    return {k for k in ("host", "user", "from", "pass", "port", "from_name", "starttls")
+            if os.environ.get("ARGUS_SMTP_" + k.upper())}
+
+
+def _provider_status(db):
+    """Provider readiness: email from the database-or-env config, SMS and
+    WhatsApp from Twilio env settings as before."""
+    st = delivery.provider_status()
+    cfg = _db_smtp_config(db)
+    st["email"] = bool(cfg["host"] and cfg["from_addr"])
+    return st
+
+
 def _delivery_providers():
-    """Build the send providers from environment config. A seam tests can
-    monkeypatch to inject fakes, real sending only happens on the operator's
-    own deployment with their own credentials."""
-    return {"email": delivery.EmailProvider(), "twilio": delivery.TwilioProvider()}
+    """Build the send providers used by the background worker. Email uses the
+    effective SMTP config (database settings plus any env overrides); the worker
+    runs in its own thread, so it reads the database on its own connection."""
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    try:
+        cfg = _db_smtp_config(db)
+    finally:
+        db.close()
+    return {"email": delivery.EmailProvider(config=cfg), "twilio": delivery.TwilioProvider()}
 
 
 def _ensure_send_worker():
@@ -2278,7 +2358,7 @@ def phishing_campaign(cid):
     sample = phishing.render_body(c["body"],
                                   recips[0]["name"] if recips else "Alex Mensah",
                                   sample_link)
-    pstatus = delivery.provider_status()
+    pstatus = _provider_status(db)
     channel = c["channel"] or "email"
     job = sending.active_job(db, cid)
     saved_groups = db.execute(
@@ -2560,8 +2640,8 @@ def phishing_launch(cid):
     db.commit()
     auth.log_activity(db, me["id"], None, "phishing",
                       f"launched campaign #{cid} ({n} recipients)")
-    flash("Campaign marked Active. Export the links and send them from your "
-          "authorised mail relay.")
+    flash("Campaign is Active. Record your authorisation, then use Send to "
+          "deliver the emails. A mail server must be configured first.")
     return redirect(url_for("phishing_campaign", cid=cid))
 
 
@@ -2694,9 +2774,9 @@ def phishing_send(cid):
     if not c["authorized"]:
         flash("Record your authorisation to test these recipients first.")
         return redirect(url_for("phishing_campaign", cid=cid))
-    if not delivery.provider_status().get(channel):
-        flash(f"The {channel} provider isn't configured on this server. "
-              f"Set its credentials in the environment (see Settings) and retry.")
+    if not _provider_status(db).get(channel):
+        flash(f"The {channel} provider isn't configured yet. "
+              f"Set the mail server under Settings, delivery, and retry.")
         return redirect(url_for("phishing_campaign", cid=cid))
     if sending.has_live_job(db, cid):
         flash("A send is already queued or running for this campaign.")
@@ -4269,6 +4349,54 @@ def siem_import():
                       f"imported {n_ev} events from {f.filename}")
     flash(f"Imported {n_ev} event(s). {n_al} alert(s) raised.")
     return redirect(url_for("siem_events"))
+
+
+@app.route("/settings/delivery", methods=["POST"])
+@auth.role_required("admin")
+def settings_delivery():
+    db = get_db()
+    me = auth.current_user(db)
+    set_setting(db, "smtp_host", (request.form.get("smtp_host", "") or "").strip()[:200])
+    set_setting(db, "smtp_port", str(_safe_port(request.form.get("smtp_port", "587"), default=587)))
+    set_setting(db, "smtp_user", (request.form.get("smtp_user", "") or "").strip()[:200])
+    set_setting(db, "smtp_from", (request.form.get("smtp_from", "") or "").strip()[:200])
+    set_setting(db, "smtp_from_name", (request.form.get("smtp_from_name", "") or "").strip()[:120])
+    set_setting(db, "smtp_starttls", "1" if request.form.get("smtp_starttls") else "0")
+    # Password: a blank field leaves the stored one untouched; "clear" removes it.
+    if request.form.get("clear_pass"):
+        set_setting(db, "smtp_pass_enc", "")
+    else:
+        pw = request.form.get("smtp_pass", "")
+        if pw:
+            set_setting(db, "smtp_pass_enc", _mail_encrypt(pw))
+    db.commit()
+    auth.log_activity(db, me["id"], None, "settings", "updated mail server settings")
+    flash("Mail server settings saved. Send a test to check they work.")
+    return redirect(url_for("settings_page", section="delivery"))
+
+
+@app.route("/settings/delivery/test", methods=["POST"])
+@auth.role_required("admin")
+def settings_delivery_test():
+    db = get_db()
+    me = auth.current_user(db)
+    to = (request.form.get("to", "") or (me["email"] or "")).strip()
+    if not to:
+        flash("Enter an address to send the test to.")
+        return redirect(url_for("settings_page", section="delivery"))
+    cfg = _db_smtp_config(db)
+    if not (cfg["host"] and cfg["from_addr"]):
+        flash("Set the mail server first, then send a test.")
+        return redirect(url_for("settings_page", section="delivery"))
+    prov = delivery.EmailProvider(config=cfg)
+    ok, err = prov.send(
+        to, "Argus test email",
+        "This is a test from Argus. If you received this, your mail server is "
+        "set up correctly and phishing-awareness campaigns can send.")
+    auth.log_activity(db, me["id"], None, "settings",
+                      f"sent a test email to {to} ({'ok' if ok else 'failed'})")
+    flash(f"Test email sent to {to}." if ok else f"Test failed: {err}")
+    return redirect(url_for("settings_page", section="delivery"))
 
 
 @app.route("/settings/siem", methods=["POST"])
