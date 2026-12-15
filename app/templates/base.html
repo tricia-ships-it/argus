@@ -266,7 +266,8 @@
       finding_new: "{{ url_for('finding_new') }}",
       scan_page: "{{ url_for('scan_page') }}",
       import_scan: "{{ url_for('import_scan') }}",
-      owners: "{{ url_for('owners') }}"{% endif %}{% if is_admin %},
+      owners: "{{ url_for('owners') }}",
+      siem_rules: "{{ url_for('siem_rules') }}"{% endif %}{% if is_admin %},
       users: "{{ url_for('users') }}"{% endif %}
     };
     window.__CAN_SCAN = {{ 'true' if can_import_or_scan else 'false' }};
