@@ -107,6 +107,22 @@ def _require_first_run_setup():
         return redirect(url_for("setup"))
 
 
+@app.before_request
+def _require_password_change():
+    # A teammate created by an admin must set their own password before using
+    # anything else. This is checked on EVERY request, not just at login, so the
+    # forced-change step cannot be skipped by navigating to another page.
+    ep = request.endpoint
+    if ep in ("change_password", "logout", "setup", "static") or ep is None:
+        return
+    u = auth.current_user(get_db())
+    if u and u["must_change_pw"]:
+        if request.method == "GET":
+            return redirect(url_for("change_password"))
+        # Block writes too, including API posts, until the password is set.
+        return ("Password change required. Open Argus and set a new password.", 403)
+
+
 @app.after_request
 def _security_headers(resp):
     # The same headers the scanner flags when missing on a host, set them here.
