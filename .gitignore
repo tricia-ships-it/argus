@@ -1,8 +1,12 @@
-# Runtime data — never commit
+# Runtime data, never commit
 app/vapt.db
 app/.secret_key
 *.db
 .secret_key
+
+# Local settings with secrets (mail server password, etc.)
+argus.env
+windows/argus.env
 
 # Python
 __pycache__/

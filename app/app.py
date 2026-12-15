@@ -2624,8 +2624,8 @@ def phishing_launch(cid):
     db.commit()
     auth.log_activity(db, me["id"], None, "phishing",
                       f"launched campaign #{cid} ({n} recipients)")
-    flash("Campaign marked Active. Export the links and send them from your "
-          "authorised mail relay.")
+    flash("Campaign is Active. Record your authorisation, then use Send to "
+          "deliver the emails. A mail server must be configured first.")
     return redirect(url_for("phishing_campaign", cid=cid))
 
 
