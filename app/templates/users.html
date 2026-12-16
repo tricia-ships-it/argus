@@ -50,9 +50,15 @@
                   </form>
                   {% endif %}
                   <form method="post" action="{{ url_for('users_reset', uid=u.id) }}" class="umenu-reset"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-                    <input name="password" placeholder="new password (min 8)">
+                    <input name="password" placeholder="new password">
                     <button class="btn sm" type="submit">Reset password</button>
                   </form>
+                  {% if u.mfa_enabled %}
+                  <form method="post" action="{{ url_for('users_mfa_reset', uid=u.id) }}" onsubmit="return confirm('Reset MFA for {{ u.username }}? They will set up a new authenticator at next sign-in.')">
+                    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                    <button class="umenu-item" type="submit">Reset MFA (lost device)</button>
+                  </form>
+                  {% endif %}
                   {% if u.id != me_id %}
                   <form method="post" action="{{ url_for('users_delete', uid=u.id) }}" onsubmit="return confirm('Delete {{ u.username }}? Their past activity is kept but the account is removed.')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
                     <button class="umenu-item danger" type="submit">Delete account</button>

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Set up two-step verification · Argus{% endblock %}
+{% block page_label %}Security{% endblock %}
+{% block body %}
+
+<div class="page-head">
+  <div>
+    <h1>Two-step verification</h1>
+    {% if enrolled %}
+    <p class="lede">Two-step verification is on for your account.</p>
+    {% else %}
+    <p class="lede">Argus requires a second step at sign-in. Set up an authenticator app once, then you'll enter a 6-digit code each time you log in.</p>
+    {% endif %}
+  </div>
+</div>
+
+{% if enrolled %}
+<div class="card" style="max-width:560px">
+  <h3>Authenticator is active <span class="risk Low sm">on</span></h3>
+  <p class="card-sub">Your account is protected with an authenticator app. To regenerate your backup codes (for example if you used some), confirm a current code below. This replaces any old backup codes.</p>
+  <form method="post" action="{{ url_for('mfa_regen_backup') }}" class="toolbar" style="margin:0">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="text" name="code" inputmode="numeric" placeholder="Current 6-digit code" pattern="[0-9 ]*" maxlength="9" style="flex:1">
+    <button class="btn" type="submit">Regenerate backup codes</button>
+  </form>
+</div>
+{% else %}
+<div class="card" style="max-width:620px">
+  <h3>Step 1. Add Argus to your authenticator app</h3>
+  <p class="card-sub">Use Google Authenticator, Microsoft Authenticator, Authy, 1Password or similar. Scan this QR code, or type the key by hand.</p>
+
+  {% if qr %}
+  <div style="background:#fff;display:inline-block;padding:10px;border-radius:10px">
+    <div style="width:200px;height:200px">{{ qr|safe }}</div>
+  </div>
+  {% else %}
+  <p class="card-sub">(QR image isn't available on this install, type the key below instead.)</p>
+  {% endif %}
+
+  <div class="field" style="margin-top:12px">
+    <label>Setup key (if you can't scan)</label>
+    <div class="envblock" style="user-select:all;font-size:15px;letter-spacing:1px">{{ secret_grouped }}</div>
+    <span class="muted" style="font-size:12px">Account: Argus. Type: time-based. 6 digits.</span>
+  </div>
+
+  <h3 style="margin-top:18px">Step 2. Enter the code it shows</h3>
+  <form method="post" action="{{ url_for('mfa_setup') }}" class="toolbar" style="margin:0">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="text" name="code" inputmode="numeric" placeholder="123456" pattern="[0-9 ]*" maxlength="9" autofocus style="flex:1;letter-spacing:3px;text-align:center">
+    <button class="btn primary" type="submit">Turn on verification</button>
+  </form>
+  <p class="card-sub" style="margin-top:8px">If the code is rejected, check that the clock on your phone is set to update automatically.</p>
+</div>
+{% endif %}
+{% endblock %}

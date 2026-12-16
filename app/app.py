@@ -42,6 +42,7 @@ import sending
 import snapshots
 import zoho
 import siem
+import mfa
 from siem_listener import listener as syslog_listener
 import csv as _csv
 import json as _json
@@ -125,6 +126,33 @@ def _require_password_change():
             return redirect(url_for("change_password"))
         # Block writes too, including API posts, until the password is set.
         return ("Password change required. Open Argus and set a new password.", 403)
+
+
+def _mfa_required_for(db, role):
+    level = get_setting(db, "mfa_required", "all")
+    if level == "off":
+        return False
+    if level == "admins":
+        return role == "admin"
+    return True
+
+
+@app.before_request
+def _require_mfa_enrollment():
+    # When MFA is required, a logged-in user who has not set up an authenticator
+    # is sent to do so before anything else. A pending password change takes
+    # priority (handled separately), and the MFA pages themselves are exempt.
+    ep = request.endpoint
+    if ep in ("mfa_setup", "mfa_login", "mfa_regen_backup", "logout",
+              "setup", "change_password", "static") or ep is None:
+        return
+    u = auth.current_user(get_db())
+    if not u or u["must_change_pw"] or u["mfa_enabled"]:
+        return
+    if _mfa_required_for(get_db(), u["role"]):
+        if request.method == "GET":
+            return redirect(url_for("mfa_setup"))
+        return ("Multi-factor setup is required. Open Argus and set up your authenticator app.", 403)
 
 
 @app.after_request
@@ -406,6 +434,12 @@ def init_db():
     db.commit()
     # auth tables, the first administrator is created via first-run web setup
     auth.init_auth_schema(db)
+    # multi-factor auth (TOTP) columns on the users table
+    _ensure_cols("users", {
+        "mfa_secret": "mfa_secret TEXT",
+        "mfa_enabled": "mfa_enabled INTEGER DEFAULT 0",
+        "mfa_backup": "mfa_backup TEXT",
+    })
     setup_needed = auth.needs_setup(db)
     db.close()
     return setup_needed  # True on a brand-new install (no accounts yet)
@@ -541,6 +575,15 @@ def _safe_next(target):
     return target
 
 
+def _password_message(problems):
+    """Turn password_problems() into one readable sentence."""
+    if not problems:
+        return ""
+    if len(problems) == 1:
+        return "Password must " + problems[0] + "."
+    return "Password must " + ", ".join(problems[:-1]) + " and " + problems[-1] + "."
+
+
 @app.route("/setup", methods=["GET", "POST"])
 def setup():
     db = get_db()
@@ -558,8 +601,8 @@ def setup():
             err = "Please provide your name and a username."
         elif " " in username:
             err = "Username can't contain spaces."
-        elif len(pw) < 8:
-            err = "Password must be at least 8 characters."
+        elif auth.password_problems(pw, username, email):
+            err = _password_message(auth.password_problems(pw, username, email))
         elif pw != pw2:
             err = "The two passwords don't match."
         if err:
@@ -596,6 +639,11 @@ def login():
             flash("Incorrect username or password, or the account is inactive.")
             return render_template("login.html", username=username)
         _LOGIN_FAILS.pop(ip, None)
+        # If this account has MFA, hold the login pending a second factor.
+        if u["mfa_enabled"] and u["mfa_secret"]:
+            session["mfa_uid"] = u["id"]
+            session["mfa_next"] = _safe_next(request.args.get("next")) or ""
+            return redirect(url_for("mfa_login"))
         auth.login_user(u)
         auth.log_activity(db, u["id"], None, "login", "")
         if u["must_change_pw"]:
@@ -613,6 +661,130 @@ def logout():
     return redirect(url_for("login"))
 
 
+# --- multi-factor authentication (TOTP) ---
+def _mfa_use_backup(db, u, code):
+    """Spend a one-time backup code if it matches. Returns True on success."""
+    norm = mfa.normalise_backup(code)
+    if not norm or len(norm) < 6:
+        return False
+    try:
+        codes = _json.loads(u["mfa_backup"] or "[]")
+    except Exception:
+        codes = []
+    for h in list(codes):
+        if auth.check_password_hash(h, norm):
+            codes.remove(h)
+            db.execute("UPDATE users SET mfa_backup=? WHERE id=?",
+                       (_json.dumps(codes), u["id"]))
+            db.commit()
+            return True
+    return False
+
+
+@app.route("/mfa", methods=["GET", "POST"])
+def mfa_login():
+    """Second factor after a correct password, before the session is live."""
+    db = get_db()
+    uid = session.get("mfa_uid")
+    if not uid:
+        return redirect(url_for("login"))
+    u = auth.get_user(db, uid)
+    if not u or not u["mfa_enabled"] or not u["mfa_secret"]:
+        session.pop("mfa_uid", None)
+        return redirect(url_for("login"))
+    if request.method == "POST":
+        code = request.form.get("code", "").strip()
+        used_backup = False
+        ok = mfa.verify(u["mfa_secret"], code)
+        if not ok:
+            ok = used_backup = _mfa_use_backup(db, u, code)
+        if ok:
+            session.pop("mfa_uid", None)
+            nxt = session.pop("mfa_next", "") or ""
+            auth.login_user(u)
+            auth.log_activity(db, u["id"], None, "login", "mfa")
+            if used_backup:
+                flash("Backup code accepted. You can regenerate your backup codes in your account.")
+            if u["must_change_pw"]:
+                return redirect(url_for("change_password"))
+            return redirect(_safe_next(nxt) or url_for("index"))
+        flash("That code wasn't valid. Enter the current 6-digit code from your "
+              "authenticator app, or one of your backup codes.")
+    return render_template("mfa_login.html")
+
+
+@app.route("/mfa/setup", methods=["GET", "POST"])
+@auth.login_required
+def mfa_setup():
+    db = get_db()
+    u = auth.current_user(db)
+    if u["mfa_enabled"]:
+        return render_template("mfa_setup.html", enrolled=True)
+    secret = session.get("mfa_setup_secret")
+    if not secret:
+        secret = mfa.random_base32()
+        session["mfa_setup_secret"] = secret
+    if request.method == "POST":
+        if mfa.verify(secret, request.form.get("code", "").strip()):
+            codes = mfa.gen_backup_codes()
+            hashed = [auth.generate_password_hash(mfa.normalise_backup(c)) for c in codes]
+            db.execute("UPDATE users SET mfa_secret=?, mfa_enabled=1, mfa_backup=? WHERE id=?",
+                       (secret, _json.dumps(hashed), u["id"]))
+            db.commit()
+            session.pop("mfa_setup_secret", None)
+            auth.log_activity(db, u["id"], None, "mfa", "enrolled")
+            return render_template("mfa_backup.html", codes=codes, fresh=True)
+        flash("That code wasn't right. Check that your phone's clock is correct, "
+              "then enter the current 6-digit code.")
+    uri = mfa.otpauth_uri(secret, u["username"])
+    return render_template(
+        "mfa_setup.html", enrolled=False, secret=secret,
+        secret_grouped=mfa.grouped(secret), uri=uri, qr=mfa.qr_svg(uri))
+
+
+@app.route("/mfa/backup", methods=["POST"])
+@auth.login_required
+def mfa_regen_backup():
+    db = get_db()
+    u = auth.current_user(db)
+    if not u["mfa_enabled"]:
+        abort(404)
+    if not mfa.verify(u["mfa_secret"], request.form.get("code", "").strip()):
+        flash("Enter a current code from your authenticator to regenerate backup codes.")
+        return redirect(url_for("mfa_setup"))
+    codes = mfa.gen_backup_codes()
+    hashed = [auth.generate_password_hash(mfa.normalise_backup(c)) for c in codes]
+    db.execute("UPDATE users SET mfa_backup=? WHERE id=?", (_json.dumps(hashed), u["id"]))
+    db.commit()
+    auth.log_activity(db, u["id"], None, "mfa", "regenerated backup codes")
+    return render_template("mfa_backup.html", codes=codes, fresh=False)
+
+
+@app.route("/users/<int:uid>/mfa-reset", methods=["POST"])
+@auth.role_required("admin")
+def users_mfa_reset(uid):
+    db = get_db()
+    me = auth.current_user(db)
+    db.execute("UPDATE users SET mfa_enabled=0, mfa_secret=NULL, mfa_backup=NULL WHERE id=?", (uid,))
+    db.commit()
+    auth.log_activity(db, me["id"], None, "mfa", f"reset MFA for user #{uid}")
+    flash("MFA reset. That user will set up a new authenticator at next sign-in.")
+    return redirect(url_for("users"))
+
+
+@app.route("/settings/security", methods=["POST"])
+@auth.role_required("admin")
+def settings_security():
+    db = get_db()
+    me = auth.current_user(db)
+    level = request.form.get("mfa_required", "all")
+    set_setting(db, "mfa_required", level if level in ("off", "admins", "all") else "all")
+    db.commit()
+    auth.log_activity(db, me["id"], None, "settings", "updated MFA requirement")
+    flash("Security settings saved.")
+    return redirect(url_for("settings_page", section="security"))
+
+
 @app.route("/account/password", methods=["GET", "POST"])
 @auth.login_required
 def change_password():
@@ -624,8 +796,8 @@ def change_password():
         confirm = request.form.get("confirm", "")
         if not auth.verify_login(db, u["username"], cur):
             flash("Your current password is incorrect.")
-        elif len(new) < 8:
-            flash("New password must be at least 8 characters.")
+        elif auth.password_problems(new, u["username"], u["email"]):
+            flash(_password_message(auth.password_problems(new, u["username"], u["email"])))
         elif new != confirm:
             flash("New passwords don't match.")
         else:
@@ -707,6 +879,10 @@ def users_add():
     if auth.get_user_by_username(db, username):
         flash("That username already exists.")
         return redirect(url_for("users"))
+    probs = auth.password_problems(password, username, email)
+    if probs:
+        flash(_password_message(probs))
+        return redirect(url_for("users"))
     auth.create_user(db, username, display or username, email, password, role)
     flash(f"Account created for {username}. Share the initial password securely; they can change it after signing in.")
     return redirect(url_for("users"))
@@ -743,8 +919,9 @@ def users_active(uid):
 def users_reset(uid):
     db = get_db()
     newpw = request.form.get("password", "").strip()
-    if len(newpw) < 8:
-        flash("Reset password must be at least 8 characters.")
+    probs = auth.password_problems(newpw)
+    if probs:
+        flash(_password_message(probs))
         return redirect(url_for("users"))
     auth.set_password(db, uid, newpw, clear_must_change=False)
     db.execute("UPDATE users SET must_change_pw=1 WHERE id=?", (uid,))
@@ -1634,7 +1811,7 @@ def _enabled_frameworks(db, packs=None):
 def settings_page():
     db = get_db()
     section = request.args.get("section", "")
-    if section not in ("", "feeds", "frameworks", "delivery", "instance", "zoho", "siem"):
+    if section not in ("", "feeds", "frameworks", "delivery", "instance", "zoho", "siem", "security"):
         section = ""
     if section == "siem":
         _siem_ingest_key(db)   # make sure a key exists to show
@@ -1663,6 +1840,7 @@ def settings_page():
         smtp_pass_set=bool(get_setting(db, "smtp_pass_enc", "")),
         smtp_env=_mail_env_overrides(),
         siem=_siem_cfg(db),
+        mfa_required=get_setting(db, "mfa_required", "all"),
         siem_events=db.execute("SELECT COUNT(*) c FROM siem_event").fetchone()["c"],
     )
 
