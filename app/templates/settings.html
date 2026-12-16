@@ -2,7 +2,7 @@
 {% block title %}Settings · Argus{% endblock %}
 {% block body %}
 
-{% set titles = {'feeds': 'Threat-feed settings', 'frameworks': 'Compliance frameworks', 'delivery': 'Phishing delivery settings', 'instance': 'This instance', 'zoho': 'Zoho Creator sync', 'siem': 'SIEM and log collection'} %}
+{% set titles = {'feeds': 'Threat-feed settings', 'frameworks': 'Compliance frameworks', 'delivery': 'Phishing delivery settings', 'instance': 'This instance', 'zoho': 'Zoho Creator sync', 'siem': 'SIEM and log collection', 'security': 'Security and sign-in'} %}
 {% if section %}
 <p class="crumb"><a href="{{ url_for('settings_page') }}">Settings</a> ›</p>
 <h1>{{ titles[section] }}</h1>
@@ -26,6 +26,26 @@
 
 <div class="detail-grid">
   <div class="detail-main">
+    {% if section in ['', 'security'] %}
+    <div class="card">
+      <h3>Security and sign-in</h3>
+      <p class="card-sub">Two-step verification (MFA) asks users for a 6-digit code from an authenticator app at sign-in, on top of their password. Passwords must be at least 8 characters and mix letters, numbers and a special character.</p>
+      <form method="post" action="{{ url_for('settings_security') }}" class="stack">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div class="field">
+          <label for="mfa-req">Require two-step verification</label>
+          <select id="mfa-req" name="mfa_required">
+            <option value="all" {{ 'selected' if mfa_required=='all' }}>For everyone (recommended)</option>
+            <option value="admins" {{ 'selected' if mfa_required=='admins' }}>Admins only</option>
+            <option value="off" {{ 'selected' if mfa_required=='off' }}>Optional, no one is forced</option>
+          </select>
+          <span class="muted" style="font-size:12px">Users who are required set it up the next time they sign in. Resetting a user's MFA (if they lose their phone) is on the Users page.</span>
+        </div>
+        <div><button class="btn primary" type="submit">Save security settings</button></div>
+      </form>
+    </div>
+    {% endif %}
+
     {% if section in ['', 'instance'] %}
     <div class="card">
       <h3>This instance</h3>

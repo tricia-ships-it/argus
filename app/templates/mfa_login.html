@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Verify · Argus</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="login-wrap">
+    <div class="login-card">
+      <div class="login-brand"><img src="{{ url_for('static', filename='argus-icon.svg') }}" alt="" width="40" height="40"> Argus</div>
+      <div class="login-sub">Two-step verification. Enter the current 6-digit code from your authenticator app.</div>
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}{% for m in messages %}<div class="flash">{{ m }}</div>{% endfor %}{% endif %}
+      {% endwith %}
+      <form method="post">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div class="login-field">
+          <label for="code">Authentication code</label>
+          <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code"
+                 pattern="[0-9 -]*" maxlength="12" placeholder="123456" autofocus
+                 style="letter-spacing:3px;font-size:18px;text-align:center">
+        </div>
+        <button class="btn primary" type="submit" style="width:100%">Verify</button>
+      </form>
+      <div class="login-sub" style="margin-top:14px">Lost your phone? Enter one of your <b>backup codes</b> in the box above instead.</div>
+      <div style="margin-top:10px"><a class="muted" href="{{ url_for('logout') }}">Cancel and sign out</a></div>
+    </div>
+  </div>
+</body>
+</html>

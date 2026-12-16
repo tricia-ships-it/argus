@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Your backup codes · Argus{% endblock %}
+{% block page_label %}Security{% endblock %}
+{% block body %}
+
+<div class="page-head">
+  <div>
+    <h1>Save your backup codes</h1>
+    <p class="lede">{% if fresh %}Two-step verification is now on.{% endif %} These backup codes let you sign in if you lose your phone. Each one works once.</p>
+  </div>
+</div>
+
+<div class="card" style="max-width:520px">
+  <h3>Backup codes</h3>
+  <p class="card-sub">Save these somewhere safe now, a password manager, or printed and locked away. This is the only time they are shown. Anyone with a code and your password can sign in.</p>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0">
+    {% for c in codes %}
+    <div class="envblock" style="text-align:center;letter-spacing:2px;user-select:all;margin:0">{{ c }}</div>
+    {% endfor %}
+  </div>
+  <div class="head-actions">
+    <button class="btn" type="button" onclick="(function(){var t='Argus backup codes\n\n{{ codes|join('\\n') }}\n';try{navigator.clipboard.writeText(t);this.textContent='Copied';}catch(e){}}).call(this)">Copy codes</button>
+    <a class="btn primary" href="{{ url_for('index') }}">I've saved them, continue</a>
+  </div>
+</div>
+{% endblock %}
