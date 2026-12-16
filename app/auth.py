@@ -14,12 +14,49 @@ Roles:
 """
 import functools
 import os
+import re
 import secrets
 import sqlite3
 from datetime import datetime
 
 from flask import session, redirect, url_for, flash, g, request
 from werkzeug.security import generate_password_hash, check_password_hash
+
+# A short blocklist of weak passwords that still pass a complexity check. This is
+# a small, offline guard, not a full breached-password database.
+_COMMON_PASSWORDS = {
+    "password1!", "password123", "password@123", "admin@123", "admin123!",
+    "welcome1!", "welcome@123", "qwerty123!", "letmein123!", "changeme1!",
+    "p@ssw0rd", "passw0rd!", "argus@123", "abcd@1234", "test@1234",
+}
+PASSWORD_MIN = 8
+
+
+def password_problems(password, username="", email=""):
+    """Return a list of reasons the password is not acceptable. Empty list means
+    it passes. Policy: at least 8 characters, with letters, numbers and a special
+    character, not the same as the username or email, and not an obvious one."""
+    pw = password or ""
+    problems = []
+    if len(pw) < PASSWORD_MIN:
+        problems.append(f"be at least {PASSWORD_MIN} characters long")
+    if not re.search(r"[A-Za-z]", pw):
+        problems.append("include a letter")
+    if not re.search(r"\d", pw):
+        problems.append("include a number")
+    if not re.search(r"[^A-Za-z0-9]", pw):
+        problems.append("include a special character (for example ! ? @ # $ %)")
+    low = pw.lower()
+    uname = (username or "").lower().strip()
+    local = (email or "").lower().split("@")[0].strip()
+    if uname and low == uname:
+        problems.append("not be the same as your username")
+    if local and low == local:
+        problems.append("not be the same as your email")
+    if low in _COMMON_PASSWORDS:
+        problems.append("not be a common, easily guessed password")
+    return problems
+
 
 ROLES = ["admin", "editor", "viewer"]
 ROLE_LABELS = {

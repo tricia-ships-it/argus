@@ -33,14 +33,21 @@
           <label for="password">Password</label>
           <input id="password" name="password" type="password" autocomplete="new-password" required>
         </div>
+        <ul class="pw-check" id="pw_check" data-for="password">
+          <li data-rule="len">At least 8 characters</li>
+          <li data-rule="letter">A letter</li>
+          <li data-rule="number">A number</li>
+          <li data-rule="special">A special character</li>
+        </ul>
         <div class="login-field">
           <label for="confirm">Confirm password</label>
           <input id="confirm" name="confirm" type="password" autocomplete="new-password" required>
         </div>
         <button class="btn primary" type="submit" style="width:100%;justify-content:center">Create administrator account</button>
       </form>
-      <p class="note" style="margin-top:18px">At least 8 characters. You can add teammates afterwards under <b>Users</b>, each one sets their own password the first time they sign in.</p>
+      <p class="note" style="margin-top:18px">You can add teammates afterwards under <b>Users</b>, each one sets their own password the first time they sign in.</p>
     </div>
   </div>
+  <script src="{{ url_for('static', filename='pwcheck.js') }}"></script>
 </body>
 </html>
