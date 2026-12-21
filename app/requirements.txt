@@ -26,3 +26,9 @@ waitress==3.0.2
 # it, network scanning works as normal and credentialed audits are skipped with
 # a clear message. Install on the Argus host to enable SSH config/patch audits.
 paramiko>=3.4,<6
+
+# Optional: draws the scannable QR code on the two-factor setup page. Without
+# it, setup still works: the page shows the setup key to type into the
+# authenticator app by hand. Including it here means every deployment, and so
+# every account, gets the QR automatically with nothing to do per user.
+qrcode>=7.4,<9
