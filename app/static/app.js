@@ -93,6 +93,7 @@
     var cmds = [
       { ic: "◆", label: "Dashboard", sub: "g d", href: url("dashboard") },
       { ic: "≡", label: "All findings", sub: "g f", href: url("index") },
+      { ic: "▤", label: "Engagements", sub: "", href: url("engagements") },
       { ic: "▦", label: "Asset register", sub: "", href: url("inventory") },
       { ic: "☷", label: "Hosts at risk", sub: "", href: url("assets") },
       { ic: "⇄", label: "Compare scans", sub: "", href: url("diff") },

@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New engagement' if is_new else 'Edit engagement' }} · Argus{% endblock %}
+{% block body %}
+
+<div class="crumb"><a href="{{ url_for('engagements_list') }}">Engagements</a> <span>/</span> <span>{{ 'New' if is_new else e.name }}</span></div>
+
+<h1>{{ 'New engagement' if is_new else 'Rules of Engagement' }}</h1>
+<p class="lede">Set the authorisation, objective and conduct rules for this test. Scope assets, emergency contacts and the signed document are added on the engagement page after you save.</p>
+
+<form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+
+  <div class="panel">
+    <h2>Name</h2>
+    <div class="form-grid">
+      <div class="field full"><label>Engagement name</label><input name="name" value="{{ e.name or '' }}" required placeholder="e.g. Q1 external network test"></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Authorisation</h2>
+    <p class="subhead">Who authorised the test, and the paperwork behind it.</p>
+    <div class="form-grid">
+      <div class="field"><label>Owner / approved by</label><input name="approved_by" value="{{ e.approved_by or '' }}" placeholder="Name and role"></div>
+      <div class="field"><label>Approval date</label><input type="date" name="approval_date" value="{{ e.approval_date or '' }}"></div>
+      <div class="field"><label>Approval reference</label><input name="approval_ref" value="{{ e.approval_ref or '' }}" placeholder="Ticket or document number"></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Objective and scope</h2>
+    <div class="form-grid">
+      <div class="field full"><label>Goal</label><textarea name="goal" placeholder="One clear question the test must answer">{{ e.goal or '' }}</textarea></div>
+      <div class="field full"><label>Allowed techniques</label><textarea name="allowed_techniques" placeholder="e.g. scanning, exploitation, credential testing">{{ e.allowed_techniques or '' }}</textarea></div>
+      <div class="field full"><label>Banned techniques</label><textarea name="banned_techniques" placeholder="e.g. denial of service, social engineering, data exfiltration">{{ e.banned_techniques or '' }}</textarea></div>
+    </div>
+    <p class="note">In-scope and out-of-scope assets are managed on the engagement page so they can link to the inventory.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Conduct</h2>
+    <div class="form-grid">
+      <div class="field"><label>Test window start</label><input type="datetime-local" name="window_start" value="{{ e.window_start or '' }}"></div>
+      <div class="field"><label>Test window end</label><input type="datetime-local" name="window_end" value="{{ e.window_end or '' }}"></div>
+      <div class="field full"><label>Allowed testing hours and blackout windows</label><textarea name="allowed_hours" placeholder="e.g. weekdays 20:00 to 06:00. Freeze during month-end close.">{{ e.allowed_hours or '' }}</textarea></div>
+      <div class="field full"><label>Blackout windows</label><textarea name="blackout_windows" placeholder="Change freezes, peak hours, dates to avoid">{{ e.blackout_windows or '' }}</textarea></div>
+      <div class="field full"><label>Tester source IPs</label><textarea name="tester_ips" placeholder="So the SOC can tell the test apart from a real attack">{{ e.tester_ips or '' }}</textarea></div>
+      <div class="field full"><label>Test accounts</label><textarea name="test_accounts" placeholder="Accounts the testers will use">{{ e.test_accounts or '' }}</textarea></div>
+      <div class="field full"><label>Stop condition</label><textarea name="stop_condition" placeholder="When testing must stop">{{ e.stop_condition or '' }}</textarea></div>
+      <div class="field full"><label>Abort procedure</label><textarea name="abort_procedure" placeholder="What to do if something breaks">{{ e.abort_procedure or '' }}</textarea></div>
+      <div class="field">
+        <label>Critical finding handling</label>
+        <select name="critical_handling">
+          {% for o in critical_options %}<option value="{{ o }}" {{ 'selected' if e.critical_handling==o }}>{{ o }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field full"><label>Data handling</label><textarea name="data_handling" placeholder="How any sensitive data encountered must be treated and stored">{{ e.data_handling or '' }}</textarea></div>
+    </div>
+  </div>
+
+  <div class="form-actions">
+    <button class="btn primary" type="submit">{{ 'Create engagement' if is_new else 'Save changes' }}</button>
+    <a class="btn ghost" href="{{ url_for('engagements_list') if is_new else url_for('engagement_detail', eid=e.id) }}">Cancel</a>
+  </div>
+</form>
+
+{% endblock %}

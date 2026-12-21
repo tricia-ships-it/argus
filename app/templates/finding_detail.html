@@ -24,13 +24,24 @@
   {% if f.asset_classification %}<span class="risk {{ f.asset_classification }}">Asset: {{ f.asset_classification }}</span>{% endif %}
   <span class="rto {{ 'NA' if f.risk_tolerance_objective=='Not Applicable' else f.risk_tolerance_objective }}">{{ f.risk_tolerance_objective or 'Open' }}</span>
   <span class="chip">Exploit: {{ f.exploit_available or 'Unknown' }}</span>
+  {% if engagement %}<a class="chip" href="{{ url_for('engagement_detail', eid=engagement.id) }}">Engagement: {{ engagement.name }}</a>{% endif %}
+  {% if f.five_part_incomplete %}<span class="chip warn" title="Missing: {{ f.five_part_missing|join(', ') }}">Incomplete finding</span>{% endif %}
 </div>
+
+{% if scope_status == 'out' %}
+<div class="callout warn"><b>Out of scope.</b> This host is on the engagement's out-of-scope list. Check the authorisation before acting on it.</div>
+{% elif scope_status == 'unknown' and engagement %}
+<div class="callout warn"><b>Not in the scope list.</b> This host is not listed as in scope for <a href="{{ url_for('engagement_detail', eid=engagement.id) }}">{{ engagement.name }}</a>. Confirm it is covered by the authorisation.</div>
+{% endif %}
 
 <div class="detail-grid">
   <div class="detail-main">
     {% if f.synopsis %}<div class="card"><h3>Synopsis</h3><p>{{ f.synopsis }}</p></div>{% endif %}
     {% if f.definition %}<div class="card"><h3>Description</h3><p>{{ f.definition }}</p></div>{% endif %}
-    {% if f.solution %}<div class="card"><h3>Recommended remediation</h3><p>{{ f.solution }}</p></div>{% endif %}
+    {% if f.evidence_observed %}<div class="card"><h3>Evidence</h3><p>{{ f.evidence_observed }}</p></div>{% endif %}
+    {% if f.risk_statement %}<div class="card"><h3>Impact</h3><p>{{ f.risk_statement }}</p></div>{% endif %}
+    {% if f.solution %}<div class="card"><h3>Recommendation</h3><p>{{ f.solution }}</p></div>{% endif %}
+    {% if f.limitation %}<div class="card"><h3>Limitation</h3><p>{{ f.limitation }}</p></div>{% endif %}
     {% if f.exception_requested == 'Yes' %}
     <div class="card excep">
       <h3>Exception</h3>
