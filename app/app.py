@@ -44,6 +44,8 @@ import zoho
 import siem
 import mfa
 import engagement as engagement_mod
+import scanflow
+import scanrunner
 from siem_listener import listener as syslog_listener
 import csv as _csv
 import json as _json
@@ -440,6 +442,62 @@ def init_db():
             uploaded_by INTEGER, created_at TEXT,
             FOREIGN KEY(engagement_id) REFERENCES engagement(id)
         );
+        -- One row per scan stage run (or skip) against one target in an
+        -- engagement. This is the guided-workflow checklist, stage by stage.
+        CREATE TABLE IF NOT EXISTS scan_run (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            engagement_id INTEGER NOT NULL,
+            target TEXT NOT NULL,
+            asset_id INTEGER,
+            stage INTEGER NOT NULL,
+            stage_name TEXT,
+            engine TEXT,                -- nmap | builtin | import
+            status TEXT NOT NULL,       -- completed | skipped | blocked | error
+            skip_reason TEXT,
+            command TEXT,               -- the exact command used, where applicable
+            tester_user_id INTEGER,
+            tester_name TEXT,
+            source_ip TEXT,
+            summary TEXT,
+            started_at TEXT, finished_at TEXT, created_at TEXT,
+            FOREIGN KEY(engagement_id) REFERENCES engagement(id)
+        );
+        -- Raw evidence for a scan run: XML and normal-text output, banners.
+        CREATE TABLE IF NOT EXISTS scan_artifact (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_run_id INTEGER NOT NULL,
+            kind TEXT,                  -- xml | text | banner
+            filename TEXT, mime TEXT, size INTEGER, data BLOB,
+            created_at TEXT,
+            FOREIGN KEY(scan_run_id) REFERENCES scan_run(id)
+        );
+        -- Parsed per-port results from a scan run.
+        CREATE TABLE IF NOT EXISTS scan_port (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_run_id INTEGER NOT NULL,
+            engagement_id INTEGER, target TEXT, asset_id INTEGER,
+            protocol TEXT,              -- tcp | udp
+            port INTEGER,
+            state TEXT,                 -- open | closed | filtered | open|filtered
+            service TEXT, product TEXT, version TEXT, banner TEXT,
+            is_guess INTEGER DEFAULT 0, -- service name without -sV / from port map
+            uncertain INTEGER DEFAULT 0,-- udp open|filtered and similar
+            stage INTEGER, created_at TEXT,
+            FOREIGN KEY(scan_run_id) REFERENCES scan_run(id)
+        );
+        -- Per-asset baseline: the ports and services expected to be open, with an
+        -- optional minimum acceptable version for outdated-software flagging.
+        CREATE TABLE IF NOT EXISTS asset_expected (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            asset_id INTEGER NOT NULL,
+            protocol TEXT DEFAULT 'tcp',
+            port INTEGER,
+            service TEXT,
+            min_version TEXT,
+            note TEXT,
+            created_at TEXT,
+            FOREIGN KEY(asset_id) REFERENCES assets(id)
+        );
         """
     )
     # WAL lets the background send worker write progress while web requests
@@ -478,6 +536,17 @@ def init_db():
         "limitation": "limitation TEXT",
         # Which engagement a finding belongs to (empty for older findings).
         "engagement_id": "engagement_id INTEGER",
+    })
+    # Structured RoE gates for the guided scan workflow. The free-text
+    # allowed_techniques / allowed_hours fields stay for description; these make
+    # the technique and timing rules machine-enforceable. test_days is a comma
+    # list of weekday numbers (Mon=0 .. Sun=6); empty means any day.
+    _ensure_cols("engagement", {
+        "allow_udp": "allow_udp INTEGER DEFAULT 0",
+        "allow_scripts": "allow_scripts INTEGER DEFAULT 0",
+        "test_hours_start": "test_hours_start TEXT",
+        "test_hours_end": "test_hours_end TEXT",
+        "test_days": "test_days TEXT",
     })
     # Owners become either a user-backed owner or a team with members.
     _ensure_cols("asset_owners", {
@@ -1724,7 +1793,11 @@ ENGAGEMENT_FIELDS = [
     "allowed_techniques", "banned_techniques", "window_start", "window_end",
     "allowed_hours", "blackout_windows", "tester_ips", "test_accounts",
     "stop_condition", "abort_procedure", "critical_handling", "data_handling",
+    # structured gates the guided scan workflow enforces
+    "test_hours_start", "test_hours_end", "test_days",
 ]
+# Checkbox gates handled separately (present/absent in the form).
+ENGAGEMENT_FLAGS = ["allow_udp", "allow_scripts"]
 MAX_ROE_DOC = 10 * 1024 * 1024  # 10 MB for the signed authorisation document
 
 
@@ -1802,6 +1875,9 @@ def engagement_new():
             return redirect(url_for("engagement_new"))
         now = datetime.now().isoformat(timespec="seconds")
         d = {k: request.form.get(k, "").strip() for k in ENGAGEMENT_FIELDS}
+        for _flag in ENGAGEMENT_FLAGS:
+            d[_flag] = 1 if request.form.get(_flag) else 0
+        d["test_days"] = ",".join(request.form.getlist("test_days"))
         d["created_at"] = now
         d["updated_at"] = now
         cols = list(d.keys())
@@ -1851,6 +1927,9 @@ def engagement_edit(eid):
             flash("The engagement needs a name.")
             return redirect(url_for("engagement_edit", eid=eid))
         d = {k: request.form.get(k, "").strip() for k in ENGAGEMENT_FIELDS}
+        for _flag in ENGAGEMENT_FLAGS:
+            d[_flag] = 1 if request.form.get(_flag) else 0
+        d["test_days"] = ",".join(request.form.getlist("test_days"))
         d["updated_at"] = datetime.now().isoformat(timespec="seconds")
         sets = ", ".join(f"{k}=?" for k in d)
         db.execute(f"UPDATE engagement SET {sets} WHERE id=?", (*d.values(), eid))
@@ -2019,12 +2098,28 @@ def engagement_export_pdf(eid):
     in_rows, out_rows = _scope_lists(_scope_rows(db, eid))
     in_scope = [(r["label"] or r["asset_hostname"] or r["asset_ip"] or "") for r in in_rows]
     out_scope = [(r["label"] or r["asset_hostname"] or r["asset_ip"] or "") for r in out_rows]
+    # Scan coverage: which stages ran, were skipped or blocked, per target.
+    coverage = []
+    for t in _engagement_targets(db, eid):
+        by_stage = _latest_runs(db, eid, t["host"])
+        stage_rows = []
+        for s in scanflow.STAGES:
+            r = by_stage.get(s["n"])
+            stage_rows.append({
+                "n": s["n"], "name": s["name"],
+                "status": (r["status"] if r else "not run"),
+                "engine": (r["engine"] if r else ""),
+                "when": ((r["finished_at"] or r["created_at"] or "") if r else ""),
+                "detail": (r["skip_reason"] if (r and r["skip_reason"]) else ""),
+            })
+        coverage.append({"target": t["host"], "stages": stage_rows})
     ctx = {
         "engagement": dict(e),
         "in_scope": [s for s in in_scope if s],
         "out_scope": [s for s in out_scope if s],
         "contacts": [dict(c) for c in _engagement_contacts(db, eid)],
         "findings": _engagement_findings(db, eid),
+        "scan_coverage": coverage,
     }
     bio = build_engagement_report(ctx)
     safe = re.sub(r"[^A-Za-z0-9_-]+", "_", e["name"] or "engagement").strip("_") or "engagement"
@@ -2046,6 +2141,377 @@ def engagement_doc_delete(eid, did):
     auth.log_activity(db, me["id"], None, "evidence", f"removed RoE document {row['filename']}")
     flash("Document removed.")
     return redirect(url_for("engagement_detail", eid=eid) + "#authorisation")
+
+
+# ===========================================================================
+# Guided scan workflow: staged, in-scope, in-window scanning with evidence
+# ===========================================================================
+def _engagement_targets(db, eid):
+    """One target per in-scope entry: its host string and linked asset, if any."""
+    rows = db.execute(
+        "SELECT s.*, a.ip AS asset_ip, a.hostname AS asset_hostname "
+        "FROM engagement_scope s LEFT JOIN assets a ON a.id=s.asset_id "
+        "WHERE s.engagement_id=? AND s.kind='in' ORDER BY s.id", (eid,)).fetchall()
+    out = []
+    for r in rows:
+        # Prefer the IP for scanning (most reliable for nmap), then a typed
+        # label, then the hostname.
+        host = (r["asset_ip"] or r["label"] or r["asset_hostname"] or "").strip()
+        if host:
+            out.append({"host": host, "asset_id": r["asset_id"]})
+    # de-dup by host
+    seen, uniq = set(), []
+    for t in out:
+        if t["host"] not in seen:
+            seen.add(t["host"])
+            uniq.append(t)
+    return uniq
+
+
+def _latest_runs(db, eid, target):
+    """The latest scan_run per stage for one target, as {stage: row}."""
+    rows = db.execute(
+        "SELECT * FROM scan_run WHERE engagement_id=? AND target=? ORDER BY id", (eid, target)).fetchall()
+    by_stage = {}
+    for r in rows:
+        by_stage[r["stage"]] = r  # later id wins
+    return by_stage
+
+
+def _resolved_stages(by_stage):
+    return {n for n, r in by_stage.items() if r["status"] in ("completed", "skipped")}
+
+
+def _target_open_ports(db, eid, target, protocol="tcp"):
+    """Open TCP ports for a target from the most recent full-TCP (stage 3) run,
+    falling back to any run. Used to feed stages 4, 6 and 7."""
+    run = db.execute(
+        "SELECT id FROM scan_run WHERE engagement_id=? AND target=? AND stage=3 "
+        "AND status='completed' ORDER BY id DESC LIMIT 1", (eid, target)).fetchone()
+    if not run:
+        run = db.execute(
+            "SELECT id FROM scan_run WHERE engagement_id=? AND target=? AND status='completed' "
+            "ORDER BY stage DESC, id DESC LIMIT 1", (eid, target)).fetchone()
+    if not run:
+        return []
+    rows = db.execute(
+        "SELECT DISTINCT port FROM scan_port WHERE scan_run_id=? AND protocol=? AND state='open' "
+        "ORDER BY port", (run["id"], protocol)).fetchall()
+    return [r["port"] for r in rows]
+
+
+def _observed_ports(db, by_stage):
+    """Merge parsed ports from a target's latest run of each stage into one view,
+    keyed by (protocol, port); later stages (version detection) win so product
+    and version are kept. Returns a list of dict rows."""
+    merged = {}
+    for stage_n in sorted(by_stage):
+        run = by_stage[stage_n]
+        if run["status"] != "completed":
+            continue
+        for p in db.execute("SELECT * FROM scan_port WHERE scan_run_id=? ORDER BY port", (run["id"],)):
+            merged[(p["protocol"], p["port"])] = dict(p)
+    return list(merged.values())
+
+
+def _target_drift(db, eid, target, asset_id, by_stage):
+    """Baseline comparison and filtered-only-in-full detection for a target."""
+    observed = _observed_ports(db, by_stage)
+    diff = None
+    if asset_id:
+        expected = [dict(r) for r in db.execute(
+            "SELECT protocol, port, service, min_version FROM asset_expected WHERE asset_id=?", (asset_id,))]
+        if expected:
+            diff = scanflow.compare_baseline(expected, observed)
+    # ports that are filtered and only appeared in the full (stage 3) scan
+    filtered_only = []
+    if 2 in by_stage and 3 in by_stage and by_stage[2]["status"] == "completed" and by_stage[3]["status"] == "completed":
+        d2 = [(p["port"], p["state"]) for p in db.execute(
+            "SELECT port, state FROM scan_port WHERE scan_run_id=? AND protocol='tcp'", (by_stage[2]["id"],))]
+        d3 = [(p["port"], p["state"]) for p in db.execute(
+            "SELECT port, state FROM scan_port WHERE scan_run_id=? AND protocol='tcp'", (by_stage[3]["id"],))]
+        filtered_only = [ps for ps in scanflow.ports_only_in_full(d2, d3) if ps[1] == "filtered"]
+    return {"observed": observed, "diff": diff, "filtered_only_full": filtered_only}
+
+
+def _store_run_results(db, eid, target, asset_id, stage_n, result, me, status="completed",
+                       command=None, source_ip=""):
+    """Persist a scan_run, its raw artifacts and parsed ports. Returns run id."""
+    now = datetime.now().isoformat(timespec="seconds")
+    s = scanflow.stage(stage_n)
+    db.execute(
+        "INSERT INTO scan_run(engagement_id, target, asset_id, stage, stage_name, engine, status, "
+        "command, tester_user_id, tester_name, source_ip, summary, started_at, finished_at, created_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (eid, target, asset_id, stage_n, s["name"], result.get("engine"), status,
+         command or result.get("command"), me["id"], me["display_name"], source_ip,
+         result.get("summary", ""), now, now, now))
+    run_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+    # raw evidence
+    for kind, blob, fname, mime in (
+            ("xml", result.get("xml"), f"stage{stage_n}-{target}.xml", "application/xml"),
+            ("text", result.get("text"), f"stage{stage_n}-{target}.txt", "text/plain")):
+        if blob:
+            db.execute("INSERT INTO scan_artifact(scan_run_id, kind, filename, mime, size, data, created_at) "
+                       "VALUES (?,?,?,?,?,?,?)", (run_id, kind, fname, mime, len(blob), blob, now))
+    # parsed ports
+    for h in result.get("parsed", {}).get("hosts", []):
+        for p in h.get("ports", []):
+            db.execute(
+                "INSERT INTO scan_port(scan_run_id, engagement_id, target, asset_id, protocol, port, "
+                "state, service, product, version, banner, is_guess, uncertain, stage, created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (run_id, eid, target, asset_id, p.get("protocol", "tcp"), p.get("port"),
+                 p.get("state", ""), p.get("service", ""), p.get("product", ""), p.get("version", ""),
+                 (p.get("banner") or "; ".join(f"{sc['id']}: {sc['output']}" for sc in p.get("scripts", []) if sc.get("output")))[:2000],
+                 1 if p.get("is_guess") else 0, 1 if p.get("uncertain") else 0, stage_n, now))
+    db.commit()
+    return run_id
+
+
+@app.route("/engagement/<int:eid>/scan")
+@auth.login_required
+def engagement_scan(eid):
+    db = get_db()
+    me = auth.current_user(db)
+    e = _engagement_or_404(db, eid)
+    contacts = _engagement_contacts(db, eid)
+    scope = _scope_rows(db, eid)
+    targets = _engagement_targets(db, eid)
+    now = datetime.now()
+    view = []
+    for t in targets:
+        by_stage = _latest_runs(db, eid, t["host"])
+        resolved = _resolved_stages(by_stage)
+        stages = []
+        for s in scanflow.STAGES:
+            run = by_stage.get(s["n"])
+            technique = s.get("technique")
+            blocked = scanflow.prescan_checks(dict(e), contacts, [dict(r) for r in scope],
+                                              t["host"], technique=technique, now=now)
+            stages.append({
+                "s": s, "run": run,
+                "unlocked": scanflow.stage_unlocked(s["n"], resolved),
+                "blocked": blocked,
+                "gated": bool(technique),
+            })
+        drift = _target_drift(db, eid, t["host"], t["asset_id"], by_stage)
+        view.append({"target": t, "stages": stages, "next": scanflow.next_stage(resolved),
+                     "anchor": _anchor(t["host"]), "drift": drift})
+    can_edit = me["role"] in ("admin", "editor")
+    return render_template("engagement_scan.html", e=e, view=view,
+                           nmap=bool(scanrunner.nmap_path()),
+                           priv=scanrunner.can_run_privileged(), can_edit=can_edit)
+
+
+@app.route("/engagement/<int:eid>/scan/stage", methods=["POST"])
+@auth.role_required("admin", "editor")
+def engagement_scan_stage(eid):
+    db = get_db()
+    me = auth.current_user(db)
+    e = _engagement_or_404(db, eid)
+    target = request.form.get("target", "").strip()
+    stage_n = int(request.form.get("stage", "0") or 0)
+    action = request.form.get("action", "")
+    s = scanflow.stage(stage_n)
+    if not target or not s:
+        flash("Unknown target or stage.")
+        return redirect(url_for("engagement_scan", eid=eid))
+
+    contacts = _engagement_contacts(db, eid)
+    scope = _scope_rows(db, eid)
+    targets = {t["host"]: t for t in _engagement_targets(db, eid)}
+    asset_id = targets.get(target, {}).get("asset_id")
+
+    # ordering guard
+    resolved = _resolved_stages(_latest_runs(db, eid, target))
+    if action in ("run", "import") and not scanflow.stage_unlocked(stage_n, resolved):
+        flash(f"Stage {stage_n} is locked until the earlier stages are done or skipped.")
+        return redirect(url_for("engagement_scan", eid=eid) + f"#t-{_anchor(target)}")
+
+    if action == "skip":
+        reason = request.form.get("reason", "").strip()
+        if not reason:
+            flash("Give a reason to skip a stage.")
+            return redirect(url_for("engagement_scan", eid=eid) + f"#t-{_anchor(target)}")
+        now = datetime.now().isoformat(timespec="seconds")
+        db.execute("INSERT INTO scan_run(engagement_id, target, asset_id, stage, stage_name, status, "
+                   "skip_reason, tester_user_id, tester_name, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   (eid, target, asset_id, stage_n, s["name"], "skipped", reason,
+                    me["id"], me["display_name"], now))
+        db.commit()
+        flash(f"Stage {stage_n} skipped.")
+        return redirect(url_for("engagement_scan", eid=eid) + f"#t-{_anchor(target)}")
+
+    # both run and import need the pre-scan checks to pass
+    technique = s.get("technique")
+    blocked = scanflow.prescan_checks(dict(e), contacts, [dict(r) for r in scope],
+                                      target, technique=technique)
+    if blocked:
+        now = datetime.now().isoformat(timespec="seconds")
+        db.execute("INSERT INTO scan_run(engagement_id, target, asset_id, stage, stage_name, status, "
+                   "skip_reason, tester_user_id, tester_name, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   (eid, target, asset_id, stage_n, s["name"], "blocked", "; ".join(blocked),
+                    me["id"], me["display_name"], now))
+        db.commit()
+        flash("Blocked: " + "; ".join(blocked))
+        return redirect(url_for("engagement_scan", eid=eid) + f"#t-{_anchor(target)}")
+
+    if action == "import":
+        file = request.files.get("xml")
+        if not file or not file.filename:
+            flash("Choose an Nmap XML file to import.")
+            return redirect(url_for("engagement_scan", eid=eid) + f"#t-{_anchor(target)}")
+        raw = file.read(20 * 1024 * 1024)
+        try:
+            parsed = scanflow.parse_nmap_xml(raw)
+        except Exception as ex:
+            flash(f"Could not parse that file as Nmap XML: {ex}")
+            return redirect(url_for("engagement_scan", eid=eid) + f"#t-{_anchor(target)}")
+        result = {"engine": "import", "command": f"imported {os.path.basename(file.filename)}",
+                  "xml": raw, "text": b"", "parsed": parsed, "summary": scanrunner._summarise(parsed)}
+        _store_run_results(db, eid, target, asset_id, stage_n, result, me)
+        flash(f"Stage {stage_n} imported.")
+        return redirect(url_for("engagement_scan", eid=eid) + f"#t-{_anchor(target)}")
+
+    # action == run
+    open_ports = _target_open_ports(db, eid, target) if stage_n in (4, 6, 7) else None
+    if stage_n == 4 and not open_ports:
+        flash("Run the full TCP scan (stage 3) first so version detection uses the real open ports.")
+        return redirect(url_for("engagement_scan", eid=eid) + f"#t-{_anchor(target)}")
+    try:
+        result = scanrunner.run_stage(stage_n, target, open_ports=open_ports)
+    except scanrunner.StageNeedsImport as ex:
+        flash(f"Run this command on an authorised host, then import the XML:  {ex.command}")
+        return redirect(url_for("engagement_scan", eid=eid) + f"#t-{_anchor(target)}")
+    except Exception as ex:
+        now = datetime.now().isoformat(timespec="seconds")
+        db.execute("INSERT INTO scan_run(engagement_id, target, asset_id, stage, stage_name, status, "
+                   "skip_reason, tester_user_id, tester_name, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   (eid, target, asset_id, stage_n, s["name"], "error", str(ex)[:300],
+                    me["id"], me["display_name"], now))
+        db.commit()
+        flash(f"Scan error: {ex}")
+        return redirect(url_for("engagement_scan", eid=eid) + f"#t-{_anchor(target)}")
+    _store_run_results(db, eid, target, asset_id, stage_n, result, me,
+                       source_ip=request.remote_addr or "")
+    auth.log_activity(db, me["id"], None, "scan",
+                      f'engagement "{e["name"]}" stage {stage_n} on {target}')
+    flash(f"Stage {stage_n} completed: {result.get('summary','')}")
+    return redirect(url_for("engagement_scan", eid=eid) + f"#t-{_anchor(target)}")
+
+
+def _anchor(target):
+    return re.sub(r"[^A-Za-z0-9]+", "-", target).strip("-")
+
+
+@app.route("/engagement/<int:eid>/scan/run/<int:run_id>")
+@auth.login_required
+def scan_run_detail(eid, run_id):
+    db = get_db()
+    _engagement_or_404(db, eid)
+    run = db.execute("SELECT * FROM scan_run WHERE id=? AND engagement_id=?", (run_id, eid)).fetchone()
+    if not run:
+        abort(404)
+    ports = db.execute("SELECT * FROM scan_port WHERE scan_run_id=? ORDER BY protocol, port", (run_id,)).fetchall()
+    arts = db.execute("SELECT id, kind, filename, size FROM scan_artifact WHERE scan_run_id=?", (run_id,)).fetchall()
+    return render_template("scan_run.html", e=_engagement_or_404(db, eid), run=run, ports=ports, arts=arts)
+
+
+@app.route("/engagement/<int:eid>/scan/artifact/<int:aid>")
+@auth.login_required
+def scan_artifact_download(eid, aid):
+    db = get_db()
+    row = db.execute(
+        "SELECT a.* FROM scan_artifact a JOIN scan_run r ON r.id=a.scan_run_id "
+        "WHERE a.id=? AND r.engagement_id=?", (aid, eid)).fetchone()
+    if not row:
+        abort(404)
+    return send_file(io.BytesIO(row["data"]), mimetype=row["mime"] or "application/octet-stream",
+                     as_attachment=True, download_name=row["filename"] or f"artifact-{aid}")
+
+
+@app.route("/engagement/<int:eid>/scan/port/<int:port_id>/finding", methods=["POST"])
+@auth.role_required("admin", "editor")
+def scan_port_to_finding(eid, port_id):
+    """Turn a scan result into a finding, pre-filled in the five-part format with
+    the scan output attached as evidence."""
+    db = get_db()
+    me = auth.current_user(db)
+    e = _engagement_or_404(db, eid)
+    p = db.execute("SELECT * FROM scan_port WHERE id=? AND engagement_id=?", (port_id, eid)).fetchone()
+    if not p:
+        abort(404)
+    svc = p["service"] or "service"
+    ver = (" " + p["version"]) if p["version"] else ""
+    guess = " (service name is a guess, no version detection)" if p["is_guess"] else ""
+    vuln = f"{p['protocol'].upper()} {p['port']} open: {svc}{ver}"
+    evidence = (f"Observed on {p['target']} during the guided scan (stage {p['stage']}).\n"
+                f"Port {p['port']}/{p['protocol']} state={p['state']}{guess}.\n"
+                f"Service: {svc}{ver}. Banner: {p['banner'] or '(none)'}")
+    # Limitation auto-notes what was not covered (skipped or blocked stages).
+    skipped = db.execute(
+        "SELECT stage, stage_name, status, skip_reason FROM scan_run WHERE engagement_id=? AND target=? "
+        "AND status IN ('skipped','blocked') ORDER BY stage", (eid, p["target"])).fetchall()
+    udp_run = db.execute("SELECT 1 FROM scan_run WHERE engagement_id=? AND target=? AND stage=6 "
+                         "AND status='completed' LIMIT 1", (eid, p["target"])).fetchone()
+    lim_bits = []
+    if not udp_run:
+        lim_bits.append("UDP not scanned" + ("" if e["allow_udp"] else " (not allowed by RoE)"))
+    for sk in skipped:
+        lim_bits.append(f"Stage {sk['stage']} ({sk['stage_name']}) {sk['status']}: {sk['skip_reason'] or ''}".strip())
+    limitation = "; ".join(lim_bits)
+
+    now = datetime.now().isoformat(timespec="seconds")
+    db.execute(
+        "INSERT INTO findings(ip_hostname, vulnerability, synopsis, evidence_observed, limitation, "
+        "reported_risk, remediation_status, engagement_id, source_tool, detection_date, created_at, updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (p["target"], vuln, f"Open {svc} on {p['target']}:{p['port']}", evidence, limitation,
+         "Information", "Pending", eid, "Guided scan", date.today().isoformat(), now, now))
+    fid = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+    # attach the stage's raw output as evidence
+    art = db.execute("SELECT * FROM scan_artifact WHERE scan_run_id=? ORDER BY kind LIMIT 1",
+                     (p["scan_run_id"],)).fetchone()
+    if art and art["data"]:
+        db.execute("INSERT INTO evidence(finding_id, filename, mime, size, data, uploaded_by, created_at) "
+                   "VALUES (?,?,?,?,?,?,?)",
+                   (fid, art["filename"], art["mime"], art["size"], art["data"], me["id"], now))
+    db.commit()
+    auth.log_activity(db, me["id"], fid, "created", f"from scan result {vuln}")
+    flash("Finding created from the scan result. Fill in the impact and recommendation.")
+    return redirect(url_for("finding_edit", fid=fid))
+
+
+@app.route("/asset/<int:aid>/baseline", methods=["GET", "POST"])
+@auth.role_required("admin", "editor")
+def asset_baseline(aid):
+    db = get_db()
+    a = db.execute("SELECT * FROM assets WHERE id=?", (aid,)).fetchone()
+    if not a:
+        abort(404)
+    if request.method == "POST":
+        action = request.form.get("action")
+        if action == "add":
+            port = request.form.get("port", "").strip()
+            try:
+                port_i = int(port)
+            except ValueError:
+                flash("Port must be a number.")
+                return redirect(url_for("asset_baseline", aid=aid))
+            db.execute("INSERT INTO asset_expected(asset_id, protocol, port, service, min_version, note, created_at) "
+                       "VALUES (?,?,?,?,?,?,?)",
+                       (aid, request.form.get("protocol", "tcp"), port_i,
+                        request.form.get("service", "").strip(), request.form.get("min_version", "").strip(),
+                        request.form.get("note", "").strip(), datetime.now().isoformat(timespec="seconds")))
+            db.commit()
+        elif action == "delete":
+            db.execute("DELETE FROM asset_expected WHERE id=? AND asset_id=?",
+                       (request.form.get("row_id"), aid))
+            db.commit()
+        return redirect(url_for("asset_baseline", aid=aid))
+    rows = db.execute("SELECT * FROM asset_expected WHERE asset_id=? ORDER BY protocol, port", (aid,)).fetchall()
+    return render_template("asset_baseline.html", a=a, rows=rows)
 
 
 # ---------------------------------------------------------------------------

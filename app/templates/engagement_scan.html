@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}Scan: {{ e.name }} · Argus{% endblock %}
+{% block body %}
+
+<div class="crumb"><a href="{{ url_for('engagements_list') }}">Engagements</a> <span>/</span> <a href="{{ url_for('engagement_detail', eid=e.id) }}">{{ e.name }}</a> <span>/</span> <span>Scanning</span></div>
+
+<div class="page-head">
+  <div>
+    <h1>Guided scan</h1>
+    <p class="lede">Stages run in a fixed order, only inside the Rules of Engagement and against in-scope targets. Each stage keeps its raw output as evidence.</p>
+  </div>
+</div>
+
+<div class="panel engine-note">
+  <span>Nmap on this host: <b>{{ 'available' if nmap else 'not installed (built-in scanner used for stages 1 to 4)' }}</b></span>
+  <span>Privileged stages (UDP, scripts): <b>{{ 'run here' if priv else 'show command and import' }}</b></span>
+</div>
+
+{% if not view %}
+<div class="empty"><h3>No in-scope targets</h3><p>Add in-scope assets to this engagement first, on the <a href="{{ url_for('engagement_detail', eid=e.id) }}#scope">engagement page</a>.</p></div>
+{% endif %}
+
+{% for v in view %}
+<div class="panel target-card" id="t-{{ v.anchor }}">
+  <h2 class="target-title"><span class="mono">{{ v.target.host }}</span>
+    {% if v.target.asset_id %}<a class="chip" href="{{ url_for('asset_baseline', aid=v.target.asset_id) }}">Baseline</a>{% endif %}
+  </h2>
+
+  <div class="stage-list">
+    {% for st in v.stages %}
+    {% set s = st.s %}{% set run = st.run %}
+    <div class="stage {{ 'locked' if not st.unlocked and not run }}">
+      <div class="stage-head">
+        <span class="stage-n">{{ s.n }}</span>
+        <div class="stage-meta">
+          <div class="stage-name">{{ s.name }}
+            {% if st.gated %}<span class="chip">needs RoE allow</span>{% endif %}
+            {% if run %}
+              {% if run.status == 'completed' %}<span class="chip ok">completed</span>
+              {% elif run.status == 'skipped' %}<span class="chip">skipped</span>
+              {% elif run.status == 'blocked' %}<span class="chip danger">blocked</span>
+              {% else %}<span class="chip danger">{{ run.status }}</span>{% endif %}
+            {% endif %}
+          </div>
+          <div class="stage-desc muted">{{ s.desc }}</div>
+          {% if run and run.status == 'completed' %}
+            <div class="stage-sub muted">{{ run.engine }} · {{ run.summary }} · <a href="{{ url_for('scan_run_detail', eid=e.id, run_id=run.id) }}">evidence</a>{% if run.command %} · <span class="mono small">{{ run.command|truncate(80) }}</span>{% endif %}</div>
+          {% elif run and run.status == 'skipped' %}
+            <div class="stage-sub muted">Skipped: {{ run.skip_reason }}</div>
+          {% elif run and run.status in ('blocked','error') %}
+            <div class="stage-sub danger-text">{{ run.skip_reason }}</div>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if can_edit and s.n != 8 %}
+      <div class="stage-actions">
+        {% if st.blocked %}
+          <div class="blocked-note" title="{{ st.blocked|join('; ') }}">Blocked: {{ st.blocked[0] }}{% if st.blocked|length > 1 %} (+{{ st.blocked|length - 1 }} more){% endif %}</div>
+        {% endif %}
+        {% if st.unlocked %}
+          {% if not s.manual %}
+          <form method="post" action="{{ url_for('engagement_scan_stage', eid=e.id) }}" class="inline-form">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="target" value="{{ v.target.host }}"><input type="hidden" name="stage" value="{{ s.n }}"><input type="hidden" name="action" value="run">
+            <button class="btn sm" type="submit" {{ 'disabled' if st.blocked }}>Run</button>
+          </form>
+          {% endif %}
+          <details class="inline-det"><summary class="btn sm ghost">Import XML</summary>
+            <form method="post" action="{{ url_for('engagement_scan_stage', eid=e.id) }}" enctype="multipart/form-data" class="pop-form">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="target" value="{{ v.target.host }}"><input type="hidden" name="stage" value="{{ s.n }}"><input type="hidden" name="action" value="import">
+              <input type="file" name="xml" accept=".xml" required>
+              <button class="btn sm" type="submit">Import</button>
+            </form>
+          </details>
+          <details class="inline-det"><summary class="btn sm ghost">Skip</summary>
+            <form method="post" action="{{ url_for('engagement_scan_stage', eid=e.id) }}" class="pop-form">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="target" value="{{ v.target.host }}"><input type="hidden" name="stage" value="{{ s.n }}"><input type="hidden" name="action" value="skip">
+              <input name="reason" placeholder="Reason for skipping" required>
+              <button class="btn sm" type="submit">Skip</button>
+            </form>
+          </details>
+        {% else %}
+          <span class="muted small">Locked</span>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+
+  {% if v.drift.observed %}
+  <h3 class="sub-h">Results</h3>
+  <div class="table-scroll"><table class="tbl">
+    <thead><tr><th>Port</th><th>State</th><th>Service</th><th>Version</th><th>Notes</th>{% if can_edit %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for p in v.drift.observed %}
+    <tr>
+      <td class="mono">{{ p.port }}/{{ p.protocol }}</td>
+      <td>{{ p.state }}</td>
+      <td>{{ p.service or '-' }}{% if p.is_guess %} <span class="chip small">guess</span>{% endif %}</td>
+      <td class="mono">{{ p.version or '-' }}</td>
+      <td class="small muted">{% if p.uncertain %}<span class="chip warn small">uncertain</span>{% endif %}{% if p.banner %} {{ p.banner|truncate(50) }}{% endif %}</td>
+      {% if can_edit %}<td>
+        {% if p.state in ('open','open|filtered') %}
+        <form method="post" action="{{ url_for('scan_port_to_finding', eid=e.id, port_id=p.id) }}" class="inline-form">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn xs ghost" type="submit">Make finding</button>
+        </form>{% endif %}
+      </td>{% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+
+  {% if v.drift.filtered_only_full %}
+  <div class="callout warn"><b>Filtered ports seen only in the full scan:</b>
+    {% for ps in v.drift.filtered_only_full %}<span class="mono">{{ ps[0] }}</span>{% if not loop.last %}, {% endif %}{% endfor %}.
+    These may be firewall-gated services worth a closer look.</div>
+  {% endif %}
+
+  {% if v.drift.diff %}
+  <h3 class="sub-h">Baseline drift</h3>
+  <div class="drift-grid">
+    <div><span class="k">New / unexpected open</span>{% if v.drift.diff.new_open %}{% for o in v.drift.diff.new_open %}<span class="mono chip warn">{{ o.port }}/{{ o.protocol }}</span>{% endfor %}{% else %}<span class="muted">none</span>{% endif %}</div>
+    <div><span class="k">Expected but missing</span>{% if v.drift.diff.missing_expected %}{% for o in v.drift.diff.missing_expected %}<span class="mono chip">{{ o.port }}/{{ o.protocol }}</span>{% endfor %}{% else %}<span class="muted">none</span>{% endif %}</div>
+    <div><span class="k">Outdated versions</span>{% if v.drift.diff.outdated %}{% for o in v.drift.diff.outdated %}<span class="chip danger">{{ o.service }} {{ o.found }} &lt; {{ o.minimum }}</span>{% endfor %}{% else %}<span class="muted">none</span>{% endif %}</div>
+  </div>
+  {% elif v.target.asset_id %}
+  <p class="muted small">No baseline set for this asset yet. <a href="{{ url_for('asset_baseline', aid=v.target.asset_id) }}">Add expected ports</a> to see drift.</p>
+  {% endif %}
+</div>
+{% endfor %}
+
+{% endblock %}

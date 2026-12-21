@@ -113,7 +113,8 @@ def build_engagement_report(ctx):
     e = ctx["engagement"]
     html = io.BytesIO(_engagement_html(
         e, ctx.get("in_scope", []), ctx.get("out_scope", []),
-        ctx.get("contacts", []), ctx.get("findings", [])).encode("utf-8"))
+        ctx.get("contacts", []), ctx.get("findings", []),
+        ctx.get("scan_coverage", [])).encode("utf-8"))
     return html
 
 
@@ -122,7 +123,7 @@ def _row(label, value):
     return f"<tr><th>{_esc(label)}</th><td>{value}</td></tr>"
 
 
-def _engagement_html(e, in_scope, out_scope, contacts, findings):
+def _engagement_html(e, in_scope, out_scope, contacts, findings, scan_coverage=None):
     def g(k):
         return e.get(k) if hasattr(e, "get") else e[k]
 
@@ -167,6 +168,21 @@ def _engagement_html(e, in_scope, out_scope, contacts, findings):
         </div>""")
     findings_html = "".join(find_blocks) or "<p style='color:#888'>No findings linked to this engagement.</p>"
     limitations_html = "".join(limitations) or "<li style='color:#888'>No per-finding limitations recorded.</li>"
+
+    # Scan coverage: which stages ran, were skipped or blocked, per target.
+    cov_blocks = []
+    for cov in (scan_coverage or []):
+        rows = "".join(
+            f"<tr><td>{st['n']}. {_esc(st['name'])}</td><td>{_esc(st['status'])}</td>"
+            f"<td>{_esc(st.get('engine') or '')}</td>"
+            f"<td>{_esc((st.get('when') or '').replace('T', ' '))}</td>"
+            f"<td>{_esc(st.get('detail') or '')}</td></tr>"
+            for st in cov["stages"])
+        cov_blocks.append(
+            f"<h3 style='margin:10px 0 4px;font-size:14px'>{_esc(cov['target'])}</h3>"
+            f"<table class='kv'><tr><th>Stage</th><th>Status</th><th>Engine</th>"
+            f"<th>When</th><th>Detail</th></tr>{rows}</table>")
+    coverage_html = "".join(cov_blocks) or "<p style='color:#888'>No scans recorded for this engagement.</p>"
 
     return f"""<!doctype html><html><head><meta charset="utf-8">
 <title>Engagement report: {_esc(g('name'))}</title>
@@ -214,6 +230,9 @@ def _engagement_html(e, in_scope, out_scope, contacts, findings):
   {_row('Data handling', g('data_handling'))}
   <tr><th>Emergency contacts</th><td><ul>{contacts_html}</ul></td></tr>
 </table>
+
+<h2>Scan coverage</h2>
+{coverage_html}
 
 <h2>Findings</h2>
 {findings_html}

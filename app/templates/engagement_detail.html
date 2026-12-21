@@ -11,6 +11,7 @@
   </div>
   <div class="detail-actions">
     <a class="btn ghost" href="{{ url_for('engagement_export_pdf', eid=e.id) }}">Export report</a>
+    <a class="btn ghost" href="{{ url_for('engagement_scan', eid=e.id) }}">Scanning</a>
     {% if can_edit %}<a class="btn primary" href="{{ url_for('engagement_edit', eid=e.id) }}">Edit RoE</a>{% endif %}
   </div>
 </div>
