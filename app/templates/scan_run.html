@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Scan evidence · Argus{% endblock %}
+{% block body %}
+
+<div class="crumb"><a href="{{ url_for('engagements_list') }}">Engagements</a> <span>/</span> <a href="{{ url_for('engagement_detail', eid=e.id) }}">{{ e.name }}</a> <span>/</span> <a href="{{ url_for('engagement_scan', eid=e.id) }}">Scanning</a> <span>/</span> <span>Stage {{ run.stage }}</span></div>
+
+<h1>Stage {{ run.stage }}: {{ run.stage_name }}</h1>
+<div class="panel">
+  <div class="kv"><span>Target</span><b class="mono">{{ run.target }}</b></div>
+  <div class="kv"><span>Engine</span><b>{{ run.engine or '-' }}</b></div>
+  <div class="kv"><span>Status</span><b>{{ run.status }}</b></div>
+  <div class="kv"><span>Command</span><b class="mono small">{{ run.command or '-' }}</b></div>
+  <div class="kv"><span>Tester</span><b>{{ run.tester_name or '-' }}</b></div>
+  <div class="kv"><span>Source</span><b class="mono">{{ run.source_ip or '-' }}</b></div>
+  <div class="kv"><span>When</span><b class="mono">{{ (run.started_at or run.created_at)|replace('T',' ') }}</b></div>
+  <div class="kv"><span>Summary</span><b>{{ run.summary or '-' }}</b></div>
+</div>
+
+{% if arts %}
+<div class="panel">
+  <h2>Raw output</h2>
+  <ul class="evidence-list">
+    {% for a in arts %}
+    <li><a class="ev-name" href="{{ url_for('scan_artifact_download', eid=e.id, aid=a.id) }}">{{ a.filename }}</a>
+      <span class="ev-meta mono">{{ a.kind }} · {{ (a.size/1024)|round(1) }} KB</span></li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+{% if ports %}
+<div class="panel">
+  <h2>Ports</h2>
+  <div class="table-scroll"><table class="tbl">
+    <thead><tr><th>Port</th><th>State</th><th>Service</th><th>Product</th><th>Version</th><th>Banner</th></tr></thead>
+    <tbody>
+    {% for p in ports %}
+    <tr>
+      <td class="mono">{{ p.port }}/{{ p.protocol }}</td>
+      <td>{{ p.state }}{% if p.uncertain %} <span class="chip warn small">uncertain</span>{% endif %}</td>
+      <td>{{ p.service or '-' }}{% if p.is_guess %} <span class="chip small">guess</span>{% endif %}</td>
+      <td>{{ p.product or '-' }}</td>
+      <td class="mono">{{ p.version or '-' }}</td>
+      <td class="small muted">{{ p.banner or '-' }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endif %}
+
+<a class="btn ghost" href="{{ url_for('engagement_scan', eid=e.id) }}">Back to scanning</a>
+{% endblock %}

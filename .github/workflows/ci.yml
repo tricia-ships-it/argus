@@ -38,7 +38,7 @@ jobs:
         working-directory: app
         run: |
           set -e
-          for m in cvss phishing delivery sending scanner_checks asset_classify compliance siem siem_listener engagement; do
+          for m in cvss phishing delivery sending scanner_checks asset_classify compliance siem siem_listener engagement scanflow scanrunner; do
             echo "== $m =="
             python $m.py
           done
@@ -46,3 +46,7 @@ jobs:
       - name: Run the engagement migration self-test
         working-directory: app
         run: python test_migration.py
+
+      - name: Run the guided scan workflow integration test
+        working-directory: app
+        run: python test_scan.py

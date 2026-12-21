@@ -42,6 +42,21 @@
       <div class="field"><label>Test window start</label><input type="datetime-local" name="window_start" value="{{ e.window_start or '' }}"></div>
       <div class="field"><label>Test window end</label><input type="datetime-local" name="window_end" value="{{ e.window_end or '' }}"></div>
       <div class="field full"><label>Allowed testing hours and blackout windows</label><textarea name="allowed_hours" placeholder="e.g. weekdays 20:00 to 06:00. Freeze during month-end close.">{{ e.allowed_hours or '' }}</textarea></div>
+      <div class="field"><label>Testing hours start <span class="muted">(enforced)</span></label><input type="time" name="test_hours_start" value="{{ e.test_hours_start or '' }}"></div>
+      <div class="field"><label>Testing hours end <span class="muted">(enforced)</span></label><input type="time" name="test_hours_end" value="{{ e.test_hours_end or '' }}"></div>
+      <div class="field full"><label>Testing days <span class="muted">(enforced, leave blank for any day)</span></label>
+        <div class="day-row">
+          {% set sel = (e.test_days or '').split(',') %}
+          {% for i, d in [(0,'Mon'),(1,'Tue'),(2,'Wed'),(3,'Thu'),(4,'Fri'),(5,'Sat'),(6,'Sun')] %}
+          <label class="day-chip"><input type="checkbox" name="test_days" value="{{ i }}" {{ 'checked' if (i|string) in sel }}> {{ d }}</label>
+          {% endfor %}
+        </div>
+        <span class="hint">The scan workflow blocks scans outside these hours and days.</span>
+      </div>
+      <div class="field full"><label>Technique gates <span class="muted">(enforced by the scan workflow)</span></label>
+        <label class="check"><input type="checkbox" name="allow_udp" value="1" {{ 'checked' if e.allow_udp }}> Allow UDP scanning</label>
+        <label class="check"><input type="checkbox" name="allow_scripts" value="1" {{ 'checked' if e.allow_scripts }}> Allow default (-sC) script scanning</label>
+      </div>
       <div class="field full"><label>Blackout windows</label><textarea name="blackout_windows" placeholder="Change freezes, peak hours, dates to avoid">{{ e.blackout_windows or '' }}</textarea></div>
       <div class="field full"><label>Tester source IPs</label><textarea name="tester_ips" placeholder="So the SOC can tell the test apart from a real attack">{{ e.tester_ips or '' }}</textarea></div>
       <div class="field full"><label>Test accounts</label><textarea name="test_accounts" placeholder="Accounts the testers will use">{{ e.test_accounts or '' }}</textarea></div>
