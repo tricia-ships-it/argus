@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Engagements · Argus{% endblock %}
+{% block body %}
+
+<div class="page-head">
+  <div>
+    <h1>Engagements</h1>
+    <p class="lede">Each engagement carries its Rules of Engagement, scope and findings. An engagement cannot start until the authorisation, goal, scope, test window, stop condition and an emergency contact are in place.</p>
+  </div>
+  {% if can_import_or_scan %}
+  <div class="head-actions"><a class="btn primary" href="{{ url_for('engagement_new') }}">New engagement</a></div>
+  {% endif %}
+</div>
+
+{% if not items %}
+<div class="empty"><h3>No engagements yet</h3><p>Create one to record the Rules of Engagement before testing begins.</p></div>
+{% else %}
+<div class="stack">
+  {% for it in items %}
+  {% set e = it.e %}
+  <a class="panel eng-row" href="{{ url_for('engagement_detail', eid=e.id) }}">
+    <div class="eng-row-main">
+      <div class="eng-row-title">
+        <span class="eng-name">{{ e.name }}</span>
+        <span class="status-pill {{ e.status|replace(' ','-')|lower }}">{{ e.status }}</span>
+        {% if it.gaps and e.status == 'Planned' %}<span class="chip warn">{{ it.gaps|length }} to complete before start</span>{% endif %}
+      </div>
+      {% if e.goal %}<div class="muted eng-goal">{{ e.goal|truncate(140) }}</div>{% endif %}
+    </div>
+    <div class="eng-row-meta">
+      <span><b>{{ it.in_n }}</b> in scope</span>
+      <span><b>{{ it.out_n }}</b> out</span>
+      <span><b>{{ it.contacts }}</b> contacts</span>
+      <span><b>{{ it.findings }}</b> findings</span>
+      {% if e.window_start %}<span class="mono muted">{{ e.window_start|replace('T',' ') }}</span>{% endif %}
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% endblock %}

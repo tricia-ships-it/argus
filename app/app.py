@@ -43,6 +43,7 @@ import snapshots
 import zoho
 import siem
 import mfa
+import engagement as engagement_mod
 from siem_listener import listener as syslog_listener
 import csv as _csv
 import json as _json
@@ -52,7 +53,9 @@ import uuid
 from datetime import timedelta
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(APP_DIR, "vapt.db")
+# The database lives next to the app by default. ARGUS_DB can point it
+# elsewhere, which the migration self-test uses to work on a temporary copy.
+DB_PATH = os.environ.get("ARGUS_DB") or os.path.join(APP_DIR, "vapt.db")
 APP_VERSION = "1.0"
 
 app = Flask(__name__)
@@ -188,6 +191,7 @@ INPUT_COLUMNS = [
     "detection_date", "remediation_status", "actual_fix_date",
     "exception_requested", "exception_approved_by", "revised_target_fix_date",
     "asset_owners_comment", "comment", "source_tool",
+    "evidence_observed", "limitation",
 ]
 DATE_COLUMNS = {"detection_date", "actual_fix_date", "revised_target_fix_date"}
 
@@ -389,6 +393,53 @@ def init_db():
             severity TEXT DEFAULT 'Medium',
             created_by TEXT, created_at TEXT
         );
+        -- An engagement carries the Rules of Engagement (RoE) for a test and
+        -- groups the findings produced during it.
+        CREATE TABLE IF NOT EXISTS engagement (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Planned',
+            -- authorisation
+            approved_by TEXT, approval_date TEXT, approval_ref TEXT,
+            -- objective and scope
+            goal TEXT,
+            allowed_techniques TEXT, banned_techniques TEXT,
+            -- conduct
+            window_start TEXT, window_end TEXT,
+            allowed_hours TEXT, blackout_windows TEXT,
+            tester_ips TEXT, test_accounts TEXT,
+            stop_condition TEXT, abort_procedure TEXT,
+            critical_handling TEXT DEFAULT 'Report immediately',
+            data_handling TEXT,
+            -- closing
+            closed_restored INTEGER DEFAULT 0, closed_at TEXT, closed_note TEXT,
+            created_at TEXT, updated_at TEXT
+        );
+        -- In-scope and out-of-scope assets for an engagement. asset_id links to
+        -- the inventory where possible; label keeps a readable copy or free text.
+        CREATE TABLE IF NOT EXISTS engagement_scope (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            engagement_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            asset_id INTEGER,
+            label TEXT,
+            FOREIGN KEY(engagement_id) REFERENCES engagement(id)
+        );
+        -- Emergency contacts on both sides of an engagement.
+        CREATE TABLE IF NOT EXISTS engagement_contact (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            engagement_id INTEGER NOT NULL,
+            name TEXT, role TEXT, phone TEXT, side TEXT,
+            FOREIGN KEY(engagement_id) REFERENCES engagement(id)
+        );
+        -- The signed RoE / authorisation document, stored locally in the database.
+        CREATE TABLE IF NOT EXISTS engagement_doc (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            engagement_id INTEGER NOT NULL,
+            filename TEXT, mime TEXT, size INTEGER, data BLOB,
+            uploaded_by INTEGER, created_at TEXT,
+            FOREIGN KEY(engagement_id) REFERENCES engagement(id)
+        );
         """
     )
     # WAL lets the background send worker write progress while web requests
@@ -419,6 +470,14 @@ def init_db():
     _ensure_cols("findings", {
         "cvss_score": "cvss_score REAL",
         "cvss_vector": "cvss_vector TEXT",
+        # Five-part findings: the weakness is the existing 'vulnerability', the
+        # impact is 'risk_statement' and the fix is 'solution'. These two add the
+        # directly-observed evidence and the test's limitations. Existing
+        # findings get them empty and read as incomplete until filled in.
+        "evidence_observed": "evidence_observed TEXT",
+        "limitation": "limitation TEXT",
+        # Which engagement a finding belongs to (empty for older findings).
+        "engagement_id": "engagement_id INTEGER",
     })
     # Owners become either a user-backed owner or a team with members.
     _ensure_cols("asset_owners", {
@@ -523,6 +582,11 @@ def enrich(row):
     r["cvss_score_disp"] = ("%.1f" % score) if score is not None else ""
     r["cvss_severity"] = cvss_mod.severity_band(score)
     r["cvss_breakdown"] = cvss_mod.parse_vector(r.get("cvss_vector") or "")
+    # Five-part completeness (Finding, Evidence, Impact, Recommendation,
+    # Limitation). Attachments are counted separately where they are known.
+    missing = engagement_mod.finding_missing_parts(r)
+    r["five_part_missing"] = missing
+    r["five_part_incomplete"] = bool(missing)
     return r
 
 
@@ -1244,6 +1308,22 @@ def _overview_metrics(db):
     }
 
 
+def _engagement_options(db):
+    """Engagements for the finding form's selector, newest first."""
+    return db.execute("SELECT id, name, status FROM engagement ORDER BY id DESC").fetchall()
+
+
+def _parse_engagement_id(raw):
+    """Turn the finding form's engagement choice into an id or None (unassigned)."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
 @app.route("/finding/new", methods=["GET", "POST"])
 @auth.role_required("admin", "editor")
 def finding_new():
@@ -1254,6 +1334,10 @@ def finding_new():
         rec.setdefault("source_tool", "Manual")
         _insert_finding(rec, scan_id=None)
         fid = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+        eid = _parse_engagement_id(request.form.get("engagement_id"))
+        if eid is not None:
+            db.execute("UPDATE findings SET engagement_id=? WHERE id=?", (eid, fid))
+            db.commit()
         auth.log_activity(db, me["id"], fid, "created",
                           request.form.get("vulnerability", "")[:120])
         owner = (rec.get("asset_owner") or "").strip()
@@ -1269,6 +1353,7 @@ def finding_new():
         "finding_form.html", finding={}, owners=owner_list(),
         statuses=engine.REMEDIATION_STATUSES, severities=engine.SEVERITIES,
         exploits=engine.EXPLOIT_OPTIONS, is_new=True, comments=[], can_edit=True,
+        engagements=_engagement_options(db),
     )
 
 
@@ -1295,6 +1380,9 @@ def finding_edit(fid):
                        "exception_approved_by", "revised_target_fix_date",
                        "asset_owners_comment", "comment"}
             form_data = {k: v for k, v in form_data.items() if k in allowed}
+        else:
+            # editors may also move the finding between engagements
+            form_data["engagement_id"] = _parse_engagement_id(request.form.get("engagement_id"))
         _update_finding(fid, form_data)
         fresh = db.execute("SELECT * FROM findings WHERE id=?", (fid,)).fetchone()
         if fresh["remediation_status"] != prev_status:
@@ -1319,6 +1407,7 @@ def finding_edit(fid):
         "finding_form.html", finding=enrich(row), owners=owner_list(),
         statuses=engine.REMEDIATION_STATUSES, severities=engine.SEVERITIES,
         exploits=engine.EXPLOIT_OPTIONS, is_new=False, comments=comments, can_edit=editable,
+        engagements=_engagement_options(db),
     )
 
 
@@ -1543,9 +1632,23 @@ def finding_detail(fid):
     ).fetchall()
     _packs = _installed_packs(db)
     controls = compliance.map_finding(f, _enabled_frameworks(db, _packs), packs=_packs)
+    # Re-check five-part completeness counting any attached evidence file.
+    f["five_part_missing"] = engagement_mod.finding_missing_parts(row, has_evidence_file=bool(evidence))
+    f["five_part_incomplete"] = bool(f["five_part_missing"])
+    # If the finding belongs to an engagement, warn when its host falls outside
+    # the agreed scope.
+    eng = None
+    scope_status = None
+    if row["engagement_id"]:
+        eng = db.execute("SELECT id, name, status FROM engagement WHERE id=?",
+                         (row["engagement_id"],)).fetchone()
+        if eng:
+            scope = [dict(s) for s in _scope_rows(db, eng["id"])]
+            scope_status = engagement_mod.scope_host_status(row["ip_hostname"], scope)
     return render_template("finding_detail.html", f=f, comments=comments, activity=acts,
                            evidence=evidence, controls=controls,
-                           statuses=engine.REMEDIATION_STATUSES)
+                           statuses=engine.REMEDIATION_STATUSES,
+                           engagement=eng, scope_status=scope_status)
 
 
 MAX_EVIDENCE = 5 * 1024 * 1024  # 5 MB per file
@@ -1608,6 +1711,341 @@ def evidence_delete(eid):
     auth.log_activity(db, me["id"], row["finding_id"], "evidence", f'removed {row["filename"]}')
     flash("Evidence removed.")
     return redirect(url_for("finding_detail", fid=row["finding_id"]) + "#evidence")
+
+
+# ===========================================================================
+# Engagements: Rules of Engagement, scope and the testing lifecycle
+# ===========================================================================
+# The scalar RoE fields that the create/edit form carries. status, the closing
+# confirmation and the child tables (scope, contacts, document) are handled
+# separately.
+ENGAGEMENT_FIELDS = [
+    "name", "approved_by", "approval_date", "approval_ref", "goal",
+    "allowed_techniques", "banned_techniques", "window_start", "window_end",
+    "allowed_hours", "blackout_windows", "tester_ips", "test_accounts",
+    "stop_condition", "abort_procedure", "critical_handling", "data_handling",
+]
+MAX_ROE_DOC = 10 * 1024 * 1024  # 10 MB for the signed authorisation document
+
+
+def _engagement_or_404(db, eid):
+    row = db.execute("SELECT * FROM engagement WHERE id=?", (eid,)).fetchone()
+    if not row:
+        abort(404)
+    return row
+
+
+def _scope_rows(db, eid):
+    """Scope entries joined to the inventory so each carries the asset's ip and
+    hostname for the scope check and for display."""
+    return db.execute(
+        "SELECT s.*, a.ip AS asset_ip, a.hostname AS asset_hostname "
+        "FROM engagement_scope s LEFT JOIN assets a ON a.id=s.asset_id "
+        "WHERE s.engagement_id=? ORDER BY s.kind, s.id", (eid,)).fetchall()
+
+
+def _engagement_contacts(db, eid):
+    return db.execute(
+        "SELECT * FROM engagement_contact WHERE engagement_id=? ORDER BY id", (eid,)).fetchall()
+
+
+def _scope_lists(scope_rows):
+    in_rows = [r for r in scope_rows if r["kind"] == "in"]
+    out_rows = [r for r in scope_rows if r["kind"] == "out"]
+    return in_rows, out_rows
+
+
+def _engagement_findings(db, eid):
+    """Findings assigned to this engagement, enriched, with each host's scope
+    status so the detail page can warn on out-of-scope or unlisted assets."""
+    rows = db.execute(
+        "SELECT * FROM findings WHERE engagement_id=? ORDER BY id DESC", (eid,)).fetchall()
+    scope = [dict(r) for r in _scope_rows(db, eid)]
+    out = []
+    for r in rows:
+        f = enrich(r)
+        # an attached evidence file also satisfies the Evidence part
+        has_file = db.execute(
+            "SELECT 1 FROM evidence WHERE finding_id=? LIMIT 1", (r["id"],)).fetchone() is not None
+        f["five_part_missing"] = engagement_mod.finding_missing_parts(r, has_evidence_file=has_file)
+        f["five_part_incomplete"] = bool(f["five_part_missing"])
+        f["scope_status"] = engagement_mod.scope_host_status(r["ip_hostname"], scope)
+        out.append(f)
+    return out
+
+
+@app.route("/engagements")
+@auth.login_required
+def engagements_list():
+    db = get_db()
+    rows = db.execute("SELECT * FROM engagement ORDER BY id DESC").fetchall()
+    items = []
+    for e in rows:
+        contacts = _engagement_contacts(db, e["id"])
+        in_rows, out_rows = _scope_lists(_scope_rows(db, e["id"]))
+        gaps = engagement_mod.roe_gaps(dict(e), contacts, len(in_rows))
+        nfind = db.execute("SELECT COUNT(*) FROM findings WHERE engagement_id=?", (e["id"],)).fetchone()[0]
+        items.append({"e": e, "gaps": gaps, "in_n": len(in_rows),
+                      "out_n": len(out_rows), "contacts": len(contacts), "findings": nfind})
+    return render_template("engagements.html", items=items, statuses=engagement_mod.STATUSES)
+
+
+@app.route("/engagements/new", methods=["GET", "POST"])
+@auth.role_required("admin", "editor")
+def engagement_new():
+    db = get_db()
+    me = auth.current_user(db)
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        if not name:
+            flash("Give the engagement a name.")
+            return redirect(url_for("engagement_new"))
+        now = datetime.now().isoformat(timespec="seconds")
+        d = {k: request.form.get(k, "").strip() for k in ENGAGEMENT_FIELDS}
+        d["created_at"] = now
+        d["updated_at"] = now
+        cols = list(d.keys())
+        db.execute(f"INSERT INTO engagement ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+                   [d[c] for c in cols])
+        eid = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+        db.commit()
+        auth.log_activity(db, me["id"], None, "created", f"engagement: {name}")
+        flash("Engagement created. Add scope, contacts and the authorisation next.")
+        return redirect(url_for("engagement_detail", eid=eid))
+    return render_template("engagement_form.html", e={}, is_new=True,
+                           critical_options=engagement_mod.CRITICAL_HANDLING)
+
+
+@app.route("/engagement/<int:eid>")
+@auth.login_required
+def engagement_detail(eid):
+    db = get_db()
+    me = auth.current_user(db)
+    e = _engagement_or_404(db, eid)
+    scope = _scope_rows(db, eid)
+    in_rows, out_rows = _scope_lists(scope)
+    contacts = _engagement_contacts(db, eid)
+    gaps = engagement_mod.roe_gaps(dict(e), contacts, len(in_rows))
+    findings = _engagement_findings(db, eid)
+    docs = db.execute(
+        "SELECT d.id, d.filename, d.size, d.created_at, u.display_name, u.username "
+        "FROM engagement_doc d LEFT JOIN users u ON u.id=d.uploaded_by "
+        "WHERE d.engagement_id=? ORDER BY d.id DESC", (eid,)).fetchall()
+    assets = db.execute("SELECT id, ip, hostname FROM assets ORDER BY hostname, ip").fetchall()
+    can_edit = me["role"] in ("admin", "editor")
+    return render_template(
+        "engagement_detail.html", e=e, in_rows=in_rows, out_rows=out_rows,
+        contacts=contacts, gaps=gaps, findings=findings, docs=docs, assets=assets,
+        statuses=engagement_mod.STATUSES, can_edit=can_edit, today=date.today().isoformat())
+
+
+@app.route("/engagement/<int:eid>/edit", methods=["GET", "POST"])
+@auth.role_required("admin", "editor")
+def engagement_edit(eid):
+    db = get_db()
+    me = auth.current_user(db)
+    e = _engagement_or_404(db, eid)
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        if not name:
+            flash("The engagement needs a name.")
+            return redirect(url_for("engagement_edit", eid=eid))
+        d = {k: request.form.get(k, "").strip() for k in ENGAGEMENT_FIELDS}
+        d["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        sets = ", ".join(f"{k}=?" for k in d)
+        db.execute(f"UPDATE engagement SET {sets} WHERE id=?", (*d.values(), eid))
+        db.commit()
+        auth.log_activity(db, me["id"], None, "edited", f"engagement: {name}")
+        flash("Rules of Engagement saved.")
+        return redirect(url_for("engagement_detail", eid=eid))
+    return render_template("engagement_form.html", e=e, is_new=False,
+                           critical_options=engagement_mod.CRITICAL_HANDLING)
+
+
+@app.route("/engagement/<int:eid>/status", methods=["POST"])
+@auth.role_required("admin", "editor")
+def engagement_status(eid):
+    db = get_db()
+    me = auth.current_user(db)
+    e = _engagement_or_404(db, eid)
+    target = request.form.get("status", "").strip()
+    if target not in engagement_mod.STATUSES:
+        flash("Unknown status.")
+        return redirect(url_for("engagement_detail", eid=eid))
+    if target == "Closed":
+        flash("Close an engagement from the closing section so the restore is recorded.")
+        return redirect(url_for("engagement_detail", eid=eid) + "#closing")
+    if target == "In progress":
+        contacts = _engagement_contacts(db, eid)
+        in_rows, _ = _scope_lists(_scope_rows(db, eid))
+        gaps = engagement_mod.roe_gaps(dict(e), contacts, len(in_rows))
+        if gaps:
+            flash("Cannot start yet. Still needed: " + "; ".join(gaps))
+            return redirect(url_for("engagement_detail", eid=eid))
+    db.execute("UPDATE engagement SET status=?, updated_at=? WHERE id=?",
+               (target, datetime.now().isoformat(timespec="seconds"), eid))
+    db.commit()
+    auth.log_activity(db, me["id"], None, "status", f'engagement "{e["name"]}" → {target}')
+    flash(f"Engagement moved to {target}.")
+    return redirect(url_for("engagement_detail", eid=eid))
+
+
+@app.route("/engagement/<int:eid>/close", methods=["POST"])
+@auth.role_required("admin", "editor")
+def engagement_close(eid):
+    db = get_db()
+    me = auth.current_user(db)
+    e = _engagement_or_404(db, eid)
+    if not request.form.get("restored"):
+        flash("Tick the confirmation that systems were restored and testing stopped.")
+        return redirect(url_for("engagement_detail", eid=eid) + "#closing")
+    note = request.form.get("closed_note", "").strip()
+    closed_at = iso(parse_date(request.form.get("closed_at"))) or date.today().isoformat()
+    db.execute(
+        "UPDATE engagement SET status='Closed', closed_restored=1, closed_at=?, "
+        "closed_note=?, updated_at=? WHERE id=?",
+        (closed_at, note, datetime.now().isoformat(timespec="seconds"), eid))
+    db.commit()
+    auth.log_activity(db, me["id"], None, "status", f'engagement "{e["name"]}" closed')
+    flash("Engagement closed. Systems restored and testing stopped is recorded.")
+    return redirect(url_for("engagement_detail", eid=eid))
+
+
+@app.route("/engagement/<int:eid>/scope/add", methods=["POST"])
+@auth.role_required("admin", "editor")
+def engagement_scope_add(eid):
+    db = get_db()
+    _engagement_or_404(db, eid)
+    kind = request.form.get("kind", "").strip()
+    if kind not in ("in", "out"):
+        flash("Choose in-scope or out-of-scope.")
+        return redirect(url_for("engagement_detail", eid=eid) + "#scope")
+    asset_id = request.form.get("asset_id", "").strip()
+    label = request.form.get("label", "").strip()
+    aid = None
+    if asset_id:
+        a = db.execute("SELECT id, ip, hostname FROM assets WHERE id=?", (asset_id,)).fetchone()
+        if a:
+            aid = a["id"]
+            if not label:
+                label = a["hostname"] or a["ip"] or ""
+    if not aid and not label:
+        flash("Pick an asset from the inventory or type a host or description.")
+        return redirect(url_for("engagement_detail", eid=eid) + "#scope")
+    db.execute("INSERT INTO engagement_scope(engagement_id, kind, asset_id, label) VALUES (?,?,?,?)",
+               (eid, kind, aid, label))
+    db.commit()
+    return redirect(url_for("engagement_detail", eid=eid) + "#scope")
+
+
+@app.route("/engagement/<int:eid>/scope/<int:sid>/delete", methods=["POST"])
+@auth.role_required("admin", "editor")
+def engagement_scope_delete(eid, sid):
+    db = get_db()
+    _engagement_or_404(db, eid)
+    db.execute("DELETE FROM engagement_scope WHERE id=? AND engagement_id=?", (sid, eid))
+    db.commit()
+    return redirect(url_for("engagement_detail", eid=eid) + "#scope")
+
+
+@app.route("/engagement/<int:eid>/contact/add", methods=["POST"])
+@auth.role_required("admin", "editor")
+def engagement_contact_add(eid):
+    db = get_db()
+    _engagement_or_404(db, eid)
+    name = request.form.get("name", "").strip()
+    if not name:
+        flash("A contact needs at least a name.")
+        return redirect(url_for("engagement_detail", eid=eid) + "#contacts")
+    db.execute("INSERT INTO engagement_contact(engagement_id, name, role, phone, side) VALUES (?,?,?,?,?)",
+               (eid, name, request.form.get("role", "").strip(),
+                request.form.get("phone", "").strip(), request.form.get("side", "").strip()))
+    db.commit()
+    return redirect(url_for("engagement_detail", eid=eid) + "#contacts")
+
+
+@app.route("/engagement/<int:eid>/contact/<int:cid>/delete", methods=["POST"])
+@auth.role_required("admin", "editor")
+def engagement_contact_delete(eid, cid):
+    db = get_db()
+    _engagement_or_404(db, eid)
+    db.execute("DELETE FROM engagement_contact WHERE id=? AND engagement_id=?", (cid, eid))
+    db.commit()
+    return redirect(url_for("engagement_detail", eid=eid) + "#contacts")
+
+
+@app.route("/engagement/<int:eid>/doc", methods=["POST"])
+@auth.role_required("admin", "editor")
+def engagement_doc_upload(eid):
+    db = get_db()
+    me = auth.current_user(db)
+    _engagement_or_404(db, eid)
+    file = request.files.get("document")
+    if not file or not file.filename:
+        flash("No file selected.")
+        return redirect(url_for("engagement_detail", eid=eid) + "#authorisation")
+    data = file.read(MAX_ROE_DOC + 1)
+    if len(data) > MAX_ROE_DOC:
+        flash("File too large (max 10 MB).")
+        return redirect(url_for("engagement_detail", eid=eid) + "#authorisation")
+    fname = os.path.basename(file.filename)[:200]
+    db.execute("INSERT INTO engagement_doc(engagement_id, filename, mime, size, data, uploaded_by, created_at)"
+               " VALUES (?,?,?,?,?,?,?)",
+               (eid, fname, file.mimetype or "application/octet-stream", len(data), data,
+                me["id"], datetime.now().isoformat(timespec="seconds")))
+    db.commit()
+    auth.log_activity(db, me["id"], None, "evidence", f"attached RoE document {fname}")
+    flash("Authorisation document stored.")
+    return redirect(url_for("engagement_detail", eid=eid) + "#authorisation")
+
+
+@app.route("/engagement/<int:eid>/doc/<int:did>")
+@auth.login_required
+def engagement_doc_download(eid, did):
+    db = get_db()
+    row = db.execute("SELECT * FROM engagement_doc WHERE id=? AND engagement_id=?", (did, eid)).fetchone()
+    if not row:
+        abort(404)
+    return send_file(io.BytesIO(row["data"]), mimetype=row["mime"] or "application/octet-stream",
+                     as_attachment=True, download_name=row["filename"] or f"roe-{did}")
+
+
+@app.route("/engagement/<int:eid>/export/pdf")
+@auth.login_required
+def engagement_export_pdf(eid):
+    from export_pdf import build_engagement_report
+    db = get_db()
+    e = _engagement_or_404(db, eid)
+    in_rows, out_rows = _scope_lists(_scope_rows(db, eid))
+    in_scope = [(r["label"] or r["asset_hostname"] or r["asset_ip"] or "") for r in in_rows]
+    out_scope = [(r["label"] or r["asset_hostname"] or r["asset_ip"] or "") for r in out_rows]
+    ctx = {
+        "engagement": dict(e),
+        "in_scope": [s for s in in_scope if s],
+        "out_scope": [s for s in out_scope if s],
+        "contacts": [dict(c) for c in _engagement_contacts(db, eid)],
+        "findings": _engagement_findings(db, eid),
+    }
+    bio = build_engagement_report(ctx)
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", e["name"] or "engagement").strip("_") or "engagement"
+    fname = f"Engagement_{safe}_{date.today().isoformat()}.html"
+    return send_file(bio, as_attachment=True, download_name=fname, mimetype="text/html")
+
+
+@app.route("/engagement/<int:eid>/doc/<int:did>/delete", methods=["POST"])
+@auth.role_required("admin", "editor")
+def engagement_doc_delete(eid, did):
+    db = get_db()
+    me = auth.current_user(db)
+    _engagement_or_404(db, eid)
+    row = db.execute("SELECT * FROM engagement_doc WHERE id=? AND engagement_id=?", (did, eid)).fetchone()
+    if not row:
+        abort(404)
+    db.execute("DELETE FROM engagement_doc WHERE id=?", (did,))
+    db.commit()
+    auth.log_activity(db, me["id"], None, "evidence", f"removed RoE document {row['filename']}")
+    flash("Document removed.")
+    return redirect(url_for("engagement_detail", eid=eid) + "#authorisation")
 
 
 # ---------------------------------------------------------------------------

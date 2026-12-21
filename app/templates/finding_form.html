@@ -33,18 +33,31 @@
 
   <div class="panel">
     <h2>The finding</h2>
+    <p class="subhead">A complete finding has five parts: the finding, the evidence, the impact, the recommendation and the limitation.</p>
     <div class="form-grid">
+      {% if engagements %}
+      <div class="field full">
+        <label>Engagement</label>
+        <select name="engagement_id">
+          <option value="">Unassigned</option>
+          {% for en in engagements %}<option value="{{ en.id }}" {{ 'selected' if finding.engagement_id==en.id }}>{{ en.name }} ({{ en.status }})</option>{% endfor %}
+        </select>
+        <span class="hint">Linking a finding to an engagement checks it against that engagement's scope.</span>
+      </div>
+      {% endif %}
       <div class="field"><label>IP / Hostname</label><input name="ip_hostname" value="{{ finding.ip_hostname or '' }}" required></div>
       <div class="field"><label>Device</label><input name="device" value="{{ finding.device or '' }}" placeholder="e.g. Unifi Dream Machine"></div>
-      <div class="field full"><label>Vulnerability</label><input name="vulnerability" value="{{ finding.vulnerability or '' }}" required></div>
+      <div class="field full"><label>Finding <span class="muted">(the weakness that was shown)</span></label><input name="vulnerability" value="{{ finding.vulnerability or '' }}" required></div>
       <div class="field full"><label>Synopsis</label><textarea name="synopsis">{{ finding.synopsis or '' }}</textarea></div>
       <div class="field full"><label>Definition</label><textarea name="definition">{{ finding.definition or '' }}</textarea></div>
       <div class="field"><label>CVE (if applicable)</label><input name="cve" value="{{ finding.cve or '' }}" placeholder="CVE-2022-3602"></div>
       <div class="field"><label>Exploit Reference</label><input name="exploit_reference" value="{{ finding.exploit_reference or '' }}"></div>
       <div class="field"><label>CVSS base score</label><input name="cvss_score" value="{{ finding.cvss_score_disp }}" placeholder="0.0-10.0" inputmode="decimal"></div>
       <div class="field"><label>CVSS vector <span class="muted">(optional)</span></label><input name="cvss_vector" value="{{ finding.cvss_vector or '' }}" placeholder="CVSS:3.1/AV:N/AC:L/…"></div>
-      <div class="field full"><label>Risk Statement</label><textarea name="risk_statement">{{ finding.risk_statement or '' }}</textarea></div>
-      <div class="field full"><label>Solution</label><textarea name="solution">{{ finding.solution or '' }}</textarea></div>
+      <div class="field full"><label>Evidence <span class="muted">(what was directly observed)</span></label><textarea name="evidence_observed" placeholder="What you saw. Attach screenshots or scanner output on the finding page.">{{ finding.evidence_observed or '' }}</textarea></div>
+      <div class="field full"><label>Impact <span class="muted">(what could happen if it were misused)</span></label><textarea name="risk_statement">{{ finding.risk_statement or '' }}</textarea></div>
+      <div class="field full"><label>Recommendation <span class="muted">(a practical fix)</span></label><textarea name="solution">{{ finding.solution or '' }}</textarea></div>
+      <div class="field full"><label>Limitation <span class="muted">(what the test did not cover or prove)</span></label><textarea name="limitation">{{ finding.limitation or '' }}</textarea></div>
     </div>
   </div>
 

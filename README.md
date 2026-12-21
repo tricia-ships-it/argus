@@ -148,6 +148,42 @@ framework's control reference:
 Either way, built in or as a pack, turn your framework on under **Settings** and
 findings start mapping to it.
 
+## Engagements: Rules of Engagement, scope and findings
+
+An **engagement** is one test, with its own Rules of Engagement (RoE), its scope,
+and the findings it produces. You manage them under **Engagements**.
+
+Each engagement records:
+
+- **Authorisation.** Who approved the test, the approval date and reference, and
+  a slot to upload the signed authorisation document (stored locally).
+- **Objective and scope.** The goal (one clear question the test must answer),
+  the in-scope and out-of-scope assets (linked to the asset register where
+  possible), and the allowed and banned techniques.
+- **Conduct.** The test window, allowed hours and blackout windows, the tester
+  source IPs and test accounts so the SOC can tell the test apart from a real
+  attack, the stop condition and abort procedure, how critical findings are
+  handled, how data is handled, and the emergency contacts on both sides.
+
+An engagement **cannot move to In progress** until the authorisation, goal,
+in-scope list, test window, stop condition and at least one emergency contact are
+filled in. A short RoE summary stays pinned to the top of the engagement page so
+the rules are always in view. When a finding is linked to an asset that is not in
+scope, or is on the out-of-scope list, the finding page shows a clear warning.
+
+**Findings have five parts:** the **finding** (the weakness that was shown), the
+**evidence** (what was directly observed, with screenshots or scanner output
+attached), the **impact** (what could happen if it were misused), the
+**recommendation** (a practical fix), and the **limitation** (what the test did
+not cover or prove). A finding that is missing any part is marked **incomplete**.
+Findings from older versions keep working and simply read as incomplete until the
+new parts are filled in.
+
+**Closing an engagement** records a "systems restored and testing stopped"
+confirmation with a date and note. The engagement report (**Export report** on
+the engagement page) gathers the RoE summary, every finding in the five-part
+format, and a limitations section into one printable document.
+
 ## Collecting logs (the SIEM)
 
 Argus can act as a small SIEM: collect logs from your network, raise alerts from
@@ -402,8 +438,11 @@ pip install -r requirements.txt
 python app.py --host 127.0.0.1 --port 8080
 
 # Run the module self-tests
-for m in phishing delivery sending scanner_checks asset_classify compliance; do
+for m in phishing delivery sending scanner_checks asset_classify compliance engagement; do
   echo "== $m =="; python3 $m.py; done
+
+# Run the engagement / RoE migration self-test
+python3 test_migration.py
 ```
 
 The project map, coding conventions and the **security invariants** that must

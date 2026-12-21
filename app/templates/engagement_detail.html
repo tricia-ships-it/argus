@@ -1,0 +1,221 @@
+{% extends "base.html" %}
+{% block title %}{{ e.name }} · Argus{% endblock %}
+{% block body %}
+
+<div class="crumb"><a href="{{ url_for('engagements_list') }}">Engagements</a> <span>/</span> <span>{{ e.name }}</span></div>
+
+<div class="detail-head">
+  <div>
+    <h1 class="detail-title">{{ e.name }}</h1>
+    <div class="detail-sub"><span class="status-pill {{ e.status|replace(' ','-')|lower }}">{{ e.status }}</span></div>
+  </div>
+  <div class="detail-actions">
+    <a class="btn ghost" href="{{ url_for('engagement_export_pdf', eid=e.id) }}">Export report</a>
+    {% if can_edit %}<a class="btn primary" href="{{ url_for('engagement_edit', eid=e.id) }}">Edit RoE</a>{% endif %}
+  </div>
+</div>
+
+<!-- Always-visible RoE summary so the rules stay in view during testing. -->
+<div class="panel roe-summary">
+  <div class="roe-sum-item"><span class="k">Scope</span><span class="v">{{ in_rows|length }} in · {{ out_rows|length }} out</span></div>
+  <div class="roe-sum-item"><span class="k">Window</span><span class="v">{{ (e.window_start or '-')|replace('T',' ') }} to {{ (e.window_end or '-')|replace('T',' ') }}</span></div>
+  <div class="roe-sum-item"><span class="k">Hours</span><span class="v">{{ e.allowed_hours or 'Not set' }}</span></div>
+  <div class="roe-sum-item"><span class="k">Stop condition</span><span class="v">{{ e.stop_condition or 'Not set' }}</span></div>
+  <div class="roe-sum-item"><span class="k">Emergency contact</span><span class="v">{% if contacts %}{{ contacts[0].name }}{% if contacts[0].phone %} · {{ contacts[0].phone }}{% endif %}{% else %}None yet{% endif %}</span></div>
+</div>
+
+{% if can_edit and e.status != 'Closed' %}
+<div class="panel">
+  <h2>Status</h2>
+  {% if gaps %}
+  <div class="callout warn">
+    <b>Not ready to start.</b> Fill these in before moving to In progress:
+    <ul class="gap-list">{% for g in gaps %}<li>{{ g }}</li>{% endfor %}</ul>
+  </div>
+  {% else %}
+  <p class="subhead">The Rules of Engagement are complete.</p>
+  {% endif %}
+  <div class="row-actions">
+    {% if e.status == 'Planned' %}
+    <form method="post" action="{{ url_for('engagement_status', eid=e.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="status" value="In progress">
+      <button class="btn primary" type="submit" {{ 'disabled' if gaps }}>Start testing</button>
+    </form>
+    {% elif e.status == 'In progress' %}
+    <form method="post" action="{{ url_for('engagement_status', eid=e.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="status" value="Planned">
+      <button class="btn ghost" type="submit">Move back to Planned</button>
+    </form>
+    <a class="btn" href="#closing">Close engagement</a>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% if e.status == 'Closed' %}
+<div class="panel">
+  <h2>Closed</h2>
+  <div class="callout ok"><b>Systems restored and testing stopped.</b> Recorded {{ e.closed_at }}.{% if e.closed_note %}<div class="muted" style="margin-top:6px">{{ e.closed_note }}</div>{% endif %}</div>
+</div>
+{% endif %}
+
+<div class="detail-grid">
+  <div class="detail-main">
+
+    <div class="panel" id="authorisation">
+      <h2>Authorisation</h2>
+      <div class="kv"><span>Approved by</span><b>{{ e.approved_by or 'Not set' }}</b></div>
+      <div class="kv"><span>Approval date</span><b class="mono">{{ e.approval_date or '-' }}</b></div>
+      <div class="kv"><span>Reference</span><b>{{ e.approval_ref or '-' }}</b></div>
+      <h3 style="margin-top:14px">Signed RoE document</h3>
+      {% if docs %}
+      <ul class="evidence-list">
+        {% for d in docs %}
+        <li>
+          <a class="ev-name" href="{{ url_for('engagement_doc_download', eid=e.id, did=d.id) }}">{{ d.filename }}</a>
+          <span class="ev-meta mono">{{ (d.size / 1024)|round(1) }} KB · {{ d.display_name or d.username or '-' }} · {{ d.created_at[:16]|replace('T',' ') }}</span>
+          {% if can_edit %}
+          <form method="post" action="{{ url_for('engagement_doc_delete', eid=e.id, did=d.id) }}" onsubmit="return confirm('Remove this document?')" class="ev-del">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn sm ghost" type="submit">Remove</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="muted">No authorisation document stored yet.</p>
+      {% endif %}
+      {% if can_edit %}
+      <form method="post" action="{{ url_for('engagement_doc_upload', eid=e.id) }}" enctype="multipart/form-data" class="ev-upload">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="file" name="document" required>
+        <button class="btn" type="submit">Upload document</button>
+        <span class="muted" style="font-size:11px">Max 10 MB, stored locally</span>
+      </form>
+      {% endif %}
+    </div>
+
+    <div class="panel">
+      <h2>Objective</h2>
+      <div class="card"><h3>Goal</h3><p>{{ e.goal or 'Not set yet.' }}</p></div>
+      {% if e.allowed_techniques %}<div class="card"><h3>Allowed techniques</h3><p>{{ e.allowed_techniques }}</p></div>{% endif %}
+      {% if e.banned_techniques %}<div class="card"><h3>Banned techniques</h3><p>{{ e.banned_techniques }}</p></div>{% endif %}
+    </div>
+
+    <div class="panel" id="scope">
+      <h2>Scope</h2>
+      <div class="scope-cols">
+        <div>
+          <h3>In scope <span class="count-badge">{{ in_rows|length }}</span></h3>
+          {% if in_rows %}<ul class="scope-list">
+            {% for s in in_rows %}<li><span class="mono">{{ s.label or s.asset_hostname or s.asset_ip }}</span>
+              {% if can_edit %}<form method="post" action="{{ url_for('engagement_scope_delete', eid=e.id, sid=s.id) }}" class="inline-del"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn xs ghost" type="submit">×</button></form>{% endif %}
+            </li>{% endfor %}
+          </ul>{% else %}<p class="muted">Nothing in scope yet.</p>{% endif %}
+        </div>
+        <div>
+          <h3>Out of scope <span class="count-badge">{{ out_rows|length }}</span></h3>
+          {% if out_rows %}<ul class="scope-list">
+            {% for s in out_rows %}<li><span class="mono">{{ s.label or s.asset_hostname or s.asset_ip }}</span>
+              {% if can_edit %}<form method="post" action="{{ url_for('engagement_scope_delete', eid=e.id, sid=s.id) }}" class="inline-del"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn xs ghost" type="submit">×</button></form>{% endif %}
+            </li>{% endfor %}
+          </ul>{% else %}<p class="muted">Nothing marked out of scope.</p>{% endif %}
+        </div>
+      </div>
+      {% if can_edit %}
+      <form method="post" action="{{ url_for('engagement_scope_add', eid=e.id) }}" class="scope-add">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <select name="kind"><option value="in">In scope</option><option value="out">Out of scope</option></select>
+        <select name="asset_id">
+          <option value="">From inventory…</option>
+          {% for a in assets %}<option value="{{ a.id }}">{{ a.hostname or a.ip }}{% if a.hostname and a.ip %} ({{ a.ip }}){% endif %}</option>{% endfor %}
+        </select>
+        <input name="label" placeholder="or type a host / description">
+        <button class="btn" type="submit">Add</button>
+      </form>
+      {% endif %}
+    </div>
+
+    <div class="panel">
+      <h2>Findings <span class="count-badge">{{ findings|length }}</span></h2>
+      {% if findings %}
+      <div class="table-scroll"><table class="tbl">
+        <thead><tr><th>Host</th><th>Finding</th><th>Risk</th><th>Completeness</th><th>Scope</th></tr></thead>
+        <tbody>
+        {% for f in findings %}
+        <tr>
+          <td class="mono">{{ f.ip_hostname }}</td>
+          <td><a href="{{ url_for('finding_detail', fid=f.id) }}">{{ f.vulnerability|truncate(60) }}</a></td>
+          <td><span class="risk {{ f.actual_risk_classification or 'Information' }}">{{ f.actual_risk_classification or '-' }}</span></td>
+          <td>{% if f.five_part_incomplete %}<span class="chip warn" title="Missing: {{ f.five_part_missing|join(', ') }}">Incomplete</span>{% else %}<span class="chip ok">Complete</span>{% endif %}</td>
+          <td>
+            {% if f.scope_status == 'out' %}<span class="chip danger">Out of scope</span>
+            {% elif f.scope_status == 'unknown' %}<span class="chip warn">Not in scope list</span>
+            {% else %}<span class="muted">In scope</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}
+      <p class="muted">No findings linked to this engagement yet. Open a finding and set its engagement, or add one from <a href="{{ url_for('finding_new') }}">New finding</a>.</p>
+      {% endif %}
+    </div>
+
+  </div>
+
+  <aside class="detail-side">
+    <div class="panel" id="contacts">
+      <h3>Emergency contacts</h3>
+      {% if contacts %}
+      <ul class="contact-list">
+        {% for c in contacts %}
+        <li>
+          <div><b>{{ c.name }}</b>{% if c.side %} <span class="chip">{{ c.side }}</span>{% endif %}</div>
+          <div class="muted">{{ c.role or '' }}{% if c.role and c.phone %} · {% endif %}<span class="mono">{{ c.phone or '' }}</span></div>
+          {% if can_edit %}<form method="post" action="{{ url_for('engagement_contact_delete', eid=e.id, cid=c.id) }}" class="inline-del"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn xs ghost" type="submit">Remove</button></form>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="muted">No contacts yet. At least one is required before testing starts.</p>{% endif %}
+      {% if can_edit %}
+      <form method="post" action="{{ url_for('engagement_contact_add', eid=e.id) }}" class="contact-add">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input name="name" placeholder="Name" required>
+        <input name="role" placeholder="Role">
+        <input name="phone" placeholder="Phone">
+        <select name="side"><option value="">Side…</option><option value="Tester">Tester</option><option value="Client">Client</option></select>
+        <button class="btn sm" type="submit">Add contact</button>
+      </form>
+      {% endif %}
+    </div>
+
+    <div class="panel">
+      <h3>Conduct</h3>
+      <div class="kv"><span>Blackout windows</span><b>{{ e.blackout_windows or '-' }}</b></div>
+      <div class="kv"><span>Tester source IPs</span><b class="mono">{{ e.tester_ips or '-' }}</b></div>
+      <div class="kv"><span>Test accounts</span><b>{{ e.test_accounts or '-' }}</b></div>
+      <div class="kv"><span>Abort procedure</span><b>{{ e.abort_procedure or '-' }}</b></div>
+      <div class="kv"><span>Critical findings</span><b>{{ e.critical_handling or '-' }}</b></div>
+      <div class="kv"><span>Data handling</span><b>{{ e.data_handling or '-' }}</b></div>
+    </div>
+  </aside>
+</div>
+
+{% if can_edit and e.status != 'Closed' %}
+<div class="panel" id="closing">
+  <h2>Close engagement</h2>
+  <p class="subhead">Confirm that the systems were put back as they were and testing has stopped.</p>
+  <form method="post" action="{{ url_for('engagement_close', eid=e.id) }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label class="check"><input type="checkbox" name="restored" value="1" required> Systems restored and testing stopped</label>
+    <div class="form-grid" style="margin-top:10px">
+      <div class="field"><label>Date</label><input type="date" name="closed_at" value="{{ today }}"></div>
+      <div class="field full"><label>Note</label><textarea name="closed_note" placeholder="Short note on the handover and restore"></textarea></div>
+    </div>
+    <button class="btn primary" type="submit">Confirm and close</button>
+  </form>
+</div>
+{% endif %}
+
+{% endblock %}
