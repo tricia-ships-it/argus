@@ -184,6 +184,51 @@ confirmation with a date and note. The engagement report (**Export report** on
 the engagement page) gathers the RoE summary, every finding in the five-part
 format, and a limitations section into one printable document.
 
+## Guided scanning
+
+Each engagement has a **Scanning** page that walks a fixed, safe order of Nmap
+stages against the engagement's in-scope targets, keeping the raw output as
+evidence at every step.
+
+Only use Argus to scan hosts you are authorised to test. Argus enforces this:
+before any stage runs it checks that the engagement has a complete, approved
+RoE, that the target is in the in-scope list and not out of scope, that the
+current time is inside the test window and the allowed testing hours, and that
+the technique is permitted. A scan that fails any check is blocked and the
+reason is recorded.
+
+The stages run in order, and each unlocks only when the one before it is
+completed or skipped with a written reason:
+
+1. Host discovery, confirm the target is up
+2. Default TCP scan, the top 1000 ports
+3. Full TCP scan, all 65535 ports
+4. Service and version detection on the open ports from stage 3
+5. Banner check, recorded by hand or by import
+6. UDP scan, only if the RoE allows it
+7. Safe default scripts (`-sC`), only if the RoE allows it, never intrusive or
+   denial-of-service categories
+8. Review, compare with the baseline and create findings
+
+Argus runs Nmap itself when it is installed on the host, and otherwise falls
+back to its built-in scanner for the TCP stages 1 to 4. You can also run Nmap
+anywhere and **import the XML** (`-oX`) for any stage, which is how the
+privileged UDP and script stages are handled unless the host is explicitly
+allowed to run them (`ARGUS_ALLOW_PRIV_SCAN`). Scans use a polite timing
+default so they do not disrupt production.
+
+Results record each port's protocol, state (open, closed, filtered, or the
+honest `open|filtered` for UDP), service, product, version and banner. A service
+name found without version detection is labelled a guess. Give each asset an
+**expected ports and services** baseline (with an optional minimum version) and
+Argus highlights new open ports, expected services that are missing, changed or
+outdated versions, and filtered ports that appear only in the full scan.
+
+Any result can be turned into a finding in one step, pre-filled in the five-part
+format with the scan output attached as evidence and the limitation noting what
+was not scanned. The engagement report includes a scan coverage summary of which
+stages ran for each target, which were skipped or blocked, and when.
+
 ## Collecting logs (the SIEM)
 
 Argus can act as a small SIEM: collect logs from your network, raise alerts from
