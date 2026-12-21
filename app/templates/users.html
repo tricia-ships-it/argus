@@ -44,6 +44,12 @@
               <details class="umenu">
                 <summary class="btn sm ghost">Manage</summary>
                 <div class="umenu-pop">
+                  {% if u.id != me_id and u.role != 'admin' and u.active and not impersonating %}
+                  <form method="post" action="{{ url_for('users_view_as', uid=u.id) }}">
+                    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                    <button class="umenu-item" type="submit">View as this user</button>
+                  </form>
+                  {% endif %}
                   {% if u.id != me_id %}
                   <form method="post" action="{{ url_for('users_active', uid=u.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
                     <button class="umenu-item" type="submit">{{ 'Deactivate' if u.active else 'Reactivate' }}</button>

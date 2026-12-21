@@ -50,3 +50,7 @@ jobs:
       - name: Run the guided scan workflow integration test
         working-directory: app
         run: python test_scan.py
+
+      - name: Run the view-as integration test
+        working-directory: app
+        run: python test_viewas.py

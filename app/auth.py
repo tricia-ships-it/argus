@@ -217,6 +217,36 @@ def logout_user():
 
 
 # ---------------------------------------------------------------------------
+# View-as: an admin inspects the app as a lower-privileged user. The admin's
+# own id is kept in the session underneath so one click returns them. The
+# session is not cleared, so the admin identity is never lost.
+# ---------------------------------------------------------------------------
+def begin_impersonation(admin_user, target_user):
+    session["impersonator_id"] = admin_user["id"]
+    session["uid"] = target_user["id"]
+    session.permanent = True
+
+
+def end_impersonation():
+    """Restore the admin's own session. Returns the admin id, or None if not
+    impersonating."""
+    admin_id = session.pop("impersonator_id", None)
+    if admin_id:
+        session["uid"] = admin_id
+    return admin_id
+
+
+def is_impersonating():
+    return bool(session.get("impersonator_id"))
+
+
+def impersonator(db):
+    """The real admin behind a view-as session, or None."""
+    aid = session.get("impersonator_id")
+    return get_user(db, aid) if aid else None
+
+
+# ---------------------------------------------------------------------------
 # Permissions
 # ---------------------------------------------------------------------------
 def can_edit_finding(user, finding_row=None, db=None):
