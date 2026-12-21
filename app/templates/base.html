@@ -167,6 +167,15 @@
         </div>
       </header>
       <main class="wrap">
+        {% if impersonating %}
+        <div class="viewas-banner">
+          <span>Viewing as <b>{{ current_user.display_name or current_user.username }}</b> ({{ role_labels.get(current_user.role, current_user.role) }}). You are {{ impersonator_name }}.</span>
+          <form method="post" action="{{ url_for('return_to_admin') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <button class="btn sm" type="submit">Return to admin</button>
+          </form>
+        </div>
+        {% endif %}
         {% with messages = get_flashed_messages() %}
           {% if messages %}{% for m in messages %}<div class="flash">{{ m }}</div>{% endfor %}{% endif %}
         {% endwith %}

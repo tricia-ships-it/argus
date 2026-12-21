@@ -125,6 +125,10 @@ def _require_password_change():
     ep = request.endpoint
     if ep in ("change_password", "logout", "setup", "static") or ep is None:
         return
+    # In a view-as session the admin has already authenticated; do not force the
+    # viewed user's password change on them.
+    if auth.is_impersonating():
+        return
     u = auth.current_user(get_db())
     if u and u["must_change_pw"]:
         if request.method == "GET":
@@ -150,6 +154,10 @@ def _require_mfa_enrollment():
     ep = request.endpoint
     if ep in ("mfa_setup", "mfa_login", "mfa_regen_backup", "logout",
               "setup", "change_password", "static") or ep is None:
+        return
+    # A view-as session rides on the admin's own authentication; the viewed
+    # user's MFA enrollment is not required to inspect their view.
+    if auth.is_impersonating():
         return
     u = auth.current_user(get_db())
     if not u or u["must_change_pw"] or u["mfa_enabled"]:
@@ -588,6 +596,15 @@ def inject_user():
             notif_unread = notifications.unread_count(db, u["id"])
         except Exception:
             notif_items, notif_unread = [], 0
+    impersonating = False
+    impersonator_name = ""
+    try:
+        if auth.is_impersonating():
+            impersonating = True
+            adm = auth.impersonator(get_db())
+            impersonator_name = (adm["display_name"] or adm["username"]) if adm else ""
+    except Exception:
+        impersonating = False
     return {
         "current_user": u,
         "is_admin": auth.is_admin(u),
@@ -595,6 +612,8 @@ def inject_user():
         "role_labels": auth.ROLE_LABELS,
         "notif_items": notif_items,
         "notif_unread": notif_unread,
+        "impersonating": impersonating,
+        "impersonator_name": impersonator_name,
     }
 
 
@@ -902,6 +921,48 @@ def users_mfa_reset(uid):
     db.commit()
     auth.log_activity(db, me["id"], None, "mfa", f"reset MFA for user #{uid}")
     flash("MFA reset. That user will set up a new authenticator at next sign-in.")
+    return redirect(url_for("users"))
+
+
+@app.route("/users/<int:uid>/view-as", methods=["POST"])
+@auth.role_required("admin")
+def users_view_as(uid):
+    """Start a view-as session: an admin inspects the app as a non-admin user.
+    The admin's own identity is kept underneath for one-click return."""
+    db = get_db()
+    me = auth.current_user(db)
+    if auth.is_impersonating():
+        flash("Return to your admin account before viewing as another user.")
+        return redirect(url_for("users"))
+    target = auth.get_user(db, uid)
+    if not target or not target["active"]:
+        flash("That user was not found.")
+        return redirect(url_for("users"))
+    if target["role"] == "admin":
+        flash("You can only view as a non-admin user.")
+        return redirect(url_for("users"))
+    if target["id"] == me["id"]:
+        flash("That is already you.")
+        return redirect(url_for("users"))
+    auth.log_activity(db, me["id"], None, "view-as",
+                      f'started viewing as {target["username"]} ({target["role"]})')
+    auth.begin_impersonation(me, target)
+    flash(f'Now viewing as {target["display_name"] or target["username"]}. Use the banner to return.')
+    return redirect(url_for("index"))
+
+
+@app.route("/return-to-admin", methods=["POST"])
+@auth.login_required
+def return_to_admin():
+    db = get_db()
+    if not auth.is_impersonating():
+        return redirect(url_for("index"))
+    viewed = auth.current_user(db)
+    admin_id = auth.end_impersonation()
+    if admin_id:
+        auth.log_activity(db, admin_id, None, "view-as",
+                          f'stopped viewing as {viewed["username"] if viewed else "user"}')
+        flash("Back on your admin account.")
     return redirect(url_for("users"))
 
 
