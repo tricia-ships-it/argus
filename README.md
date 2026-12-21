@@ -459,6 +459,27 @@ in), and import your asset list under **Asset register**. More detail on roles,
 running it for a team, and putting it behind HTTPS is in
 [`app/README.md`](app/README.md).
 
+### Forgotten passwords
+
+There is no self-service password reset on the login page, on purpose. Argus
+runs offline and its mail server is optional, so there is no reliable way to
+prove who is asking, and a reset link anyone could trigger would be a weakness
+in a security tool.
+
+If a teammate forgets their password, an admin resets it from the **Users**
+page (and can reset their MFA there too). If you are the admin and no one can
+reset you, recover your own account on the server, from the `app` folder, with:
+
+```
+python reset_admin.py            # pick an account and set a new password
+python reset_admin.py --list     # just show the accounts
+```
+
+The new password is typed at a hidden prompt, so it never lands in your shell
+history, and the reset clears that account's MFA so you set up your
+authenticator again at next sign-in. If every admin account is lost, run it with
+a new name and it offers to create a fresh admin.
+
 ### Just the Excel template
 
 If all you want is the standalone Excel report template:

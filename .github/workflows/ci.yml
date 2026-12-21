@@ -54,3 +54,7 @@ jobs:
       - name: Run the view-as integration test
         working-directory: app
         run: python test_viewas.py
+
+      - name: Run the account recovery self-test
+        working-directory: app
+        run: python test_reset.py
