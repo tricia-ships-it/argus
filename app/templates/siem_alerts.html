@@ -3,10 +3,12 @@
 {% block page_label %}SIEM{% endblock %}
 {% block body %}
 
+{% set status_class = {'New':'High','Investigating':'Medium','Contained':'Low','Resolved':'','False positive':''} %}
+
 <div class="page-head">
   <div>
     <h1>SIEM alerts</h1>
-    <p class="lede">Noteworthy events from across your network, folded into one queue to work through. Acknowledge, escalate, or close each one, and hand it to an owner.</p>
+    <p class="lede">Noteworthy events from across your network, folded into one queue. Worked worst-first: highest severity, then newest.</p>
   </div>
   <div class="head-actions">
     <a class="btn ghost" href="{{ url_for('siem_dashboard') }}">Overview</a>
@@ -30,21 +32,30 @@
 
 <div class="stats sevfilter" title="Filter by status">
   <a class="stat {{ 'active' if status=='open' }}" href="{{ url_for('siem_alerts') }}?status=open"><div class="n count" data-count="{{ counts.open }}">{{ counts.open }}</div><div class="l">Open</div></a>
-  <a class="stat {{ 'active' if status=='escalated' }}" style="--accent:var(--crit)" href="{{ url_for('siem_alerts') }}?status=escalated"><div class="n count" data-count="{{ counts.escalated }}">{{ counts.escalated }}</div><div class="l">Escalated</div></a>
-  <a class="stat {{ 'active' if status=='new' }}" style="--accent:var(--high)" href="{{ url_for('siem_alerts') }}?status=new"><div class="n count" data-count="{{ counts.new }}">{{ counts.new }}</div><div class="l">New</div></a>
-  <a class="stat {{ 'active' if status=='ack' }}" style="--accent:var(--med)" href="{{ url_for('siem_alerts') }}?status=ack"><div class="n count" data-count="{{ counts.ack }}">{{ counts.ack }}</div><div class="l">Acknowledged</div></a>
-  <a class="stat {{ 'active' if status=='closed' }}" style="--accent:var(--low)" href="{{ url_for('siem_alerts') }}?status=closed"><div class="n count" data-count="{{ counts.closed }}">{{ counts.closed }}</div><div class="l">Closed</div></a>
+  <a class="stat {{ 'active' if status=='New' }}" style="--accent:var(--high)" href="{{ url_for('siem_alerts') }}?status=New"><div class="n count" data-count="{{ counts['New'] }}">{{ counts['New'] }}</div><div class="l">New</div></a>
+  <a class="stat {{ 'active' if status=='Investigating' }}" style="--accent:var(--med)" href="{{ url_for('siem_alerts') }}?status=Investigating"><div class="n count" data-count="{{ counts['Investigating'] }}">{{ counts['Investigating'] }}</div><div class="l">Investigating</div></a>
+  <a class="stat {{ 'active' if status=='Contained' }}" style="--accent:var(--low)" href="{{ url_for('siem_alerts') }}?status=Contained"><div class="n count" data-count="{{ counts['Contained'] }}">{{ counts['Contained'] }}</div><div class="l">Contained</div></a>
+  <a class="stat {{ 'active' if status=='Resolved' }}" href="{{ url_for('siem_alerts') }}?status=Resolved"><div class="n count" data-count="{{ counts['Resolved'] }}">{{ counts['Resolved'] }}</div><div class="l">Resolved</div></a>
+  <a class="stat {{ 'active' if status=='False positive' }}" href="{{ url_for('siem_alerts') }}?status=False positive"><div class="n count" data-count="{{ counts['False positive'] }}">{{ counts['False positive'] }}</div><div class="l">False positive</div></a>
 </div>
 
-<form class="toolbar" method="get" action="{{ url_for('siem_alerts') }}" style="margin:14px 0">
+<form class="toolbar" method="get" action="{{ url_for('siem_alerts') }}" style="margin:14px 0;flex-wrap:wrap;gap:8px">
   <input type="hidden" name="status" value="{{ status }}">
-  <input type="text" name="q" value="{{ q }}" placeholder="Search title, host or destination" style="flex:1;min-width:180px">
-  <select name="severity">
-    <option value="">Any severity</option>
+  <input type="text" name="q" value="{{ q }}" placeholder="Search title, host or IP" style="flex:1;min-width:160px">
+  <select name="severity"><option value="">Any severity</option>
     {% for s in severities %}<option value="{{ s }}" {{ 'selected' if sev==s }}>{{ s }}</option>{% endfor %}
   </select>
+  <select name="owner"><option value="">Any owner</option>
+    <option value="none" {{ 'selected' if owner=='none' }}>Unassigned</option>
+    {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if owner==(u.id|string) }}>{{ u.display_name }}</option>{% endfor %}
+  </select>
+  <select name="asset"><option value="">Any asset</option>
+    {% for a in assets %}<option value="{{ a.id }}" {{ 'selected' if asset==(a.id|string) }}>{{ a.hostname or a.ip }}</option>{% endfor %}
+  </select>
+  <input type="date" name="from" value="{{ date_from }}" title="Last seen from">
+  <input type="date" name="to" value="{{ date_to }}" title="Last seen to">
   <button class="btn" type="submit">Filter</button>
-  {% if q or sev %}<a class="btn ghost" href="{{ url_for('siem_alerts') }}?status={{ status }}">Clear</a>{% endif %}
+  {% if q or sev or owner or asset or date_from or date_to %}<a class="btn ghost" href="{{ url_for('siem_alerts') }}?status={{ status }}">Clear</a>{% endif %}
 </form>
 
 {% if not alerts %}
@@ -52,27 +63,27 @@
 {% else %}
 <div class="table-scroll"><table class="grid">
   <thead><tr>
-    <th>Severity</th><th>Alert</th><th>Source</th><th>Destination</th>
+    <th>Severity</th><th>Alert</th><th>Source</th><th>Asset</th>
     <th>Seen</th><th>Last seen</th><th>Status</th><th>Owner</th><th></th>
   </tr></thead>
   <tbody>
     {% for a in alerts %}
-    <tr>
+    <tr class="sev-row {{ a.severity }}">
       <td class="nowrap"><span class="risk {{ a.severity }}">{{ a.severity }}</span></td>
       <td>
         <a href="{{ url_for('siem_alert_detail', aid=a.id) }}"><strong>{{ a.title }}</strong></a>
-        <div class="muted" style="font-size:11px">{{ rule_labels.get(a.rule, 'Custom rule' if a.rule.startswith('custom:') else a.rule) }}</div>
+        {% if a.description %}<div class="muted alert-desc">{{ a.description }}</div>{% endif %}
+        <div class="alert-tags">
+          {% if a.mitre %}<span class="mtag" title="MITRE ATT&CK {{ a.mitre }}">{{ a.mitre.split(' ')[0] }}</span>{% endif %}
+          {% if a.confidence is not none %}<span class="ctag" title="Confidence">{{ a.confidence }}%</span>{% endif %}
+          <span class="muted" style="font-size:11px">{{ rule_labels.get(a.rule, 'Custom rule' if a.rule.startswith('custom:') else a.rule) }}</span>
+        </div>
       </td>
-      <td class="mono">{{ a.source_host or '-' }}</td>
-      <td class="mono">{{ a.dest or '-' }}</td>
+      <td class="mono">{{ a.source_ip or a.source_host or '-' }}{% if a.source_host and a.source_ip %}<div class="muted" style="font-size:11px">{{ a.source_host }}</div>{% endif %}</td>
+      <td class="nowrap">{% if a.asset_id %}<a href="{{ url_for('asset_baseline', aid=a.asset_id) }}">{{ a.asset_hostname or a.asset_ip }}</a>{% else %}<span class="muted">-</span>{% endif %}</td>
       <td class="nowrap">{{ a.count }}×</td>
       <td class="nowrap mono" style="font-size:11px">{{ (a.last_seen or '')[:16].replace('T',' ') }}</td>
-      <td class="nowrap">
-        {% if a.status == 'escalated' %}<span class="risk High">Escalated</span>
-        {% elif a.status == 'new' %}<span class="risk Medium">New</span>
-        {% elif a.status == 'ack' %}<span class="pill">Acknowledged</span>
-        {% else %}<span class="muted">Closed</span>{% endif %}
-      </td>
+      <td class="nowrap">{% set sc = status_class.get(a.status, '') %}{% if sc %}<span class="risk {{ sc }}">{{ a.status }}</span>{% else %}<span class="muted">{{ a.status }}</span>{% endif %}</td>
       <td class="nowrap">{{ a.owner_name or '-' }}</td>
       <td class="nowrap"><a class="btn xs" href="{{ url_for('siem_alert_detail', aid=a.id) }}">Open</a></td>
     </tr>

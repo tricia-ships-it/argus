@@ -445,6 +445,76 @@ RULE_LABELS = {
     "threat_indicator": "Known-bad indicator (threat intel match)",
 }
 
+# A plain-language, one-line description of what each rule means and why it
+# matters, shown on the alert card so an analyst does not need to know the rule.
+RULE_DESCRIPTIONS = {
+    "high_severity_event": "A log source reported a high or critical event. Check what happened on the host.",
+    "malware_indicator": "Something on this host looks like malware or a known-bad tool. Treat the host as suspect.",
+    "service_stopped": "A host or service stopped sending logs. It may be down, or logging was turned off to hide activity.",
+    "unapproved_destination": "A host connected somewhere outside your approved list. It could be data leaving or command-and-control.",
+    "failed_login_burst": "Many failed logins from one source in a short time. Someone may be guessing passwords.",
+    "known_exploited_cve": "A vulnerability that attackers are actively exploiting in the wild was seen here. Patch it urgently.",
+    "threat_indicator": "This matched an address or domain on your threat-intel list. Known-bad, worth a close look.",
+}
+
+# MITRE ATT&CK technique for each rule, where one clearly applies. Stored locally,
+# no live lookups. Rules with no confident mapping are left out on purpose.
+RULE_MITRE = {
+    "failed_login_burst": ("T1110", "Brute Force"),
+    "known_exploited_cve": ("T1190", "Exploit Public-Facing Application"),
+    "unapproved_destination": ("T1071", "Application Layer Protocol"),
+    "service_stopped": ("T1489", "Service Stop"),
+    "malware_indicator": ("T1105", "Ingress Tool Transfer"),
+}
+
+# A starting confidence (0 to 100) per rule. Higher means the detection is less
+# likely to be noise. Analysts refine it as they triage.
+RULE_CONFIDENCE = {
+    "known_exploited_cve": 90,
+    "malware_indicator": 85,
+    "threat_indicator": 80,
+    "failed_login_burst": 70,
+    "service_stopped": 60,
+    "unapproved_destination": 50,
+    "high_severity_event": 40,
+}
+
+# Alert triage lifecycle. New and Investigating and Contained are open; Resolved
+# and False positive are closed. Kept as display strings so they read plainly
+# everywhere.
+ALERT_STATUSES = ["New", "Investigating", "Contained", "Resolved", "False positive"]
+ALERT_OPEN = ["New", "Investigating", "Contained"]
+ALERT_CLOSED = ["Resolved", "False positive"]
+
+# Response actions an analyst can record. Argus only records them; it never makes
+# a network change itself.
+RESPONSE_ACTIONS = [
+    ("block_source", "Block the source"),
+    ("rate_limit", "Rate-limit or slow down the source"),
+    ("update_rule", "Enable or update a protection rule"),
+    ("reset_credentials", "Reset affected credentials"),
+    ("isolate_asset", "Isolate the affected asset"),
+    ("other", "Other action"),
+]
+RESPONSE_ACTION_LABELS = dict(RESPONSE_ACTIONS)
+
+
+def rule_description(rule):
+    if rule and rule.startswith("custom:"):
+        return "A custom detection rule you defined matched this activity."
+    return RULE_DESCRIPTIONS.get(rule, "")
+
+
+def rule_mitre(rule):
+    """Return (technique_id, technique_name) for a rule, or None."""
+    return RULE_MITRE.get(rule)
+
+
+def rule_confidence(rule, default=50):
+    if rule and rule.startswith("custom:"):
+        return default
+    return RULE_CONFIDENCE.get(rule, default)
+
 
 # ---------------------------------------------------------------------------
 # self-test
@@ -531,5 +601,15 @@ if __name__ == "__main__":
     rows = rows_from_csv(csv_text)
     assert len(rows) == 1 and rows[0]["source_host"] == "SCHOOL-LAPTOP-03", rows
     assert rows[0]["username"] == "alice", rows
+
+    # rule metadata helpers
+    assert rule_mitre("failed_login_burst") == ("T1110", "Brute Force")
+    assert rule_mitre("high_severity_event") is None
+    assert rule_confidence("known_exploited_cve") == 90
+    assert rule_confidence("custom:3") == 50
+    assert "guessing passwords" in rule_description("failed_login_burst")
+    assert rule_description("custom:3").startswith("A custom")
+    assert set(ALERT_OPEN) | set(ALERT_CLOSED) == set(ALERT_STATUSES)
+    assert "block_source" in RESPONSE_ACTION_LABELS
 
     print("siem self-tests passed")

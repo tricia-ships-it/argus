@@ -58,3 +58,7 @@ jobs:
       - name: Run the account recovery self-test
         working-directory: app
         run: python test_reset.py
+
+      - name: Run the alert presentation integration test
+        working-directory: app
+        run: python test_alerts.py

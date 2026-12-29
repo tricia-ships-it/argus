@@ -1405,3 +1405,40 @@ label.check input { width: auto; }
 .login-help summary::-webkit-details-marker { display: none; }
 .login-help p { margin: 8px 0 0; line-height: 1.5; }
 .login-help code { background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+
+/* ===== alert presentation ===== */
+.alert-desc { font-size: 12px; margin: 2px 0; max-width: 520px; }
+.alert-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 3px; }
+.mtag { font-family: var(--mono, monospace); font-size: 11px; font-weight: 600; color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 5px; padding: 1px 6px; }
+.ctag { font-size: 11px; color: var(--ink-dim); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
+tr.sev-row.Critical td:first-child { box-shadow: inset 3px 0 0 var(--crit); }
+tr.sev-row.High td:first-child { box-shadow: inset 3px 0 0 var(--high); }
+
+/* at-a-glance card */
+.alert-card { margin-bottom: 14px; }
+.ac-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+.ac-grid > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ac-grid .k { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-dim); }
+
+/* three sections */
+.sec-n { display: inline-flex; width: 22px; height: 22px; align-items: center; justify-content: center;
+  border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line);
+  font-size: 12px; margin-right: 8px; color: var(--ink-dim); }
+
+/* response actions */
+.action-list { list-style: none; margin: 8px 0; padding: 0; }
+.action-list li { padding: 8px 0; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+.action-list li:last-child { border-bottom: 0; }
+.respond-add { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.respond-add select, .respond-add input { min-width: 140px; }
+.respond-add input { flex: 1; }
+
+/* timeline */
+.timeline { list-style: none; margin: 6px 0; padding: 0; }
+.timeline li { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; font-size: 13px; }
+.tl-dot { flex: 0 0 9px; width: 9px; height: 9px; border-radius: 50%; margin-top: 5px; background: var(--ink-dim); }
+.tl-dot.created { background: var(--high); }
+.tl-dot.status { background: var(--accent); }
+.tl-dot.action { background: var(--low); }
+.tl-dot.finding { background: var(--med); }

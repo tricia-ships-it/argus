@@ -269,6 +269,36 @@ Everything here is receive-only. Argus reads and classifies logs. It never
 reaches back to a host, which keeps the SIEM inside the same assessment-only
 boundary as the rest of the tool.
 
+### How an alert reads
+
+Each alert is built to be understood at a glance. It carries a colour-coded
+severity, a plain-language title, a one-line description of what is happening and
+why it matters, the source (IP and hostname where known), the affected asset
+linked to the inventory, the first and last time it was seen with a count of
+related events, a MITRE ATT&CK technique tag where one applies (mapped locally,
+no live lookups), a confidence score, a status, and an owner. Repeat events from
+the same source and destination fold into one alert with a count, so the queue
+stays readable, and the queue is sorted worst-first: highest severity, then
+newest. You can filter by severity, status, asset, owner and date range.
+
+The detail view is organised in three steps:
+
+- **Detect**: the alert summary and the raw events that triggered it.
+- **Investigate**: what the source attempted, grouped by target, with the most
+  recent one flagged and a count of what succeeded versus failed, plus your
+  notes.
+- **Respond**: the response actions you record (block the source, rate-limit,
+  update a protection rule, reset credentials, isolate the asset, and so on),
+  each with who did it, when, and a short note. Argus only records these; it
+  never makes a network change itself.
+
+A timeline shows every status change, assignment and action. An alert moves
+through New, Investigating, Contained, Resolved and False positive. Resolving an
+alert requires a resolution note, and marking one a false positive requires a
+reason. In one click an alert becomes a finding, pre-filled in the five-part
+format with the alert's evidence attached, and an alert can be linked to an
+engagement.
+
 ## Sending phishing-awareness emails
 
 Sending real emails takes two things: a mail server to send through, and the

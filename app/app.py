@@ -381,7 +381,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS siem_alert (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             rule TEXT, title TEXT, severity TEXT,
-            status TEXT DEFAULT 'new',
+            status TEXT DEFAULT 'New',
             source_host TEXT, dest TEXT,
             count INTEGER DEFAULT 1,
             first_seen TEXT, last_seen TEXT,
@@ -394,6 +394,24 @@ def init_db():
             alert_id INTEGER, event_id INTEGER,
             FOREIGN KEY(alert_id) REFERENCES siem_alert(id),
             FOREIGN KEY(event_id) REFERENCES siem_event(id)
+        );
+        -- Response actions an analyst records against an alert. Argus only
+        -- records them, it never changes anything on the network itself.
+        CREATE TABLE IF NOT EXISTS siem_alert_action (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            alert_id INTEGER NOT NULL,
+            kind TEXT, note TEXT,
+            done_by TEXT, done_at TEXT,
+            FOREIGN KEY(alert_id) REFERENCES siem_alert(id)
+        );
+        -- The timeline of an alert: status changes, assignments, notes and
+        -- actions, newest last.
+        CREATE TABLE IF NOT EXISTS siem_alert_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            alert_id INTEGER NOT NULL,
+            kind TEXT, detail TEXT,
+            who TEXT, at TEXT,
+            FOREIGN KEY(alert_id) REFERENCES siem_alert(id)
         );
         CREATE TABLE IF NOT EXISTS siem_rule (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -556,6 +574,25 @@ def init_db():
         "test_hours_end": "test_hours_end TEXT",
         "test_days": "test_days TEXT",
     })
+    # Richer alert presentation: a plain description, split source, the affected
+    # asset, a MITRE technique tag, a confidence score, an engagement link, and
+    # the close/false-positive reasons. Older alerts get these empty.
+    _ensure_cols("siem_alert", {
+        "description": "description TEXT",
+        "source_ip": "source_ip TEXT",
+        "asset_id": "asset_id INTEGER",
+        "mitre": "mitre TEXT",
+        "confidence": "confidence INTEGER",
+        "engagement_id": "engagement_id INTEGER",
+        "resolution": "resolution TEXT",
+        "fp_reason": "fp_reason TEXT",
+    })
+    # Migrate the old status words to the triage lifecycle, once. The two sets do
+    # not overlap, so this is safe to run on every start.
+    for old, new in (("new", "New"), ("ack", "Investigating"),
+                     ("escalated", "Investigating"), ("closed", "Resolved")):
+        db.execute("UPDATE siem_alert SET status=? WHERE status=?", (new, old))
+
     # Owners become either a user-backed owner or a team with members.
     _ensure_cols("asset_owners", {
         "kind": "kind TEXT DEFAULT 'team'",
@@ -1417,8 +1454,8 @@ def _overview_metrics(db):
         "SELECT a.action, a.detail, a.created_at, u.display_name, u.username "
         "FROM activity a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 6").fetchall()
 
-    siem_open = scalar("SELECT COUNT(*) FROM siem_alert WHERE status IN ('new','ack','escalated')")
-    siem_crit = scalar("SELECT COUNT(*) FROM siem_alert WHERE status IN ('new','ack','escalated') "
+    siem_open = scalar("SELECT COUNT(*) FROM siem_alert WHERE status IN ('New','Investigating','Contained')")
+    siem_crit = scalar("SELECT COUNT(*) FROM siem_alert WHERE status IN ('New','Investigating','Contained') "
                        "AND severity IN ('Critical','High')")
     siem_events = scalar("SELECT COUNT(*) FROM siem_event")
 
@@ -5112,7 +5149,7 @@ def _siem_custom_windowed(db, rules):
                 db, f"custom:{r['id']}",
                 f"{r.get('name') or 'Custom rule'}: {row['n']} matches from {row['src'] or 'a source'}",
                 siem.clamp_severity(r.get("severity"), "Medium"),
-                row["src"] or "", "", None, window_hours=1)
+                row["src"] or "", "", None, window_hours=1, source_ip=row["src"] or "")
 
 
 def _siem_notify_new_alert(db, aid, severity, title):
@@ -5185,16 +5222,38 @@ def _siem_insert_event(db, ev):
     return cur.lastrowid
 
 
+def _siem_resolve_asset(db, *candidates):
+    """Match a source or destination to an asset in the inventory by ip or
+    hostname, so an alert can link to the affected asset. Returns an id or None."""
+    for c in candidates:
+        c = (c or "").strip()
+        if not c:
+            continue
+        row = db.execute(
+            "SELECT id FROM assets WHERE ip=? OR hostname=? COLLATE NOCASE LIMIT 1",
+            (c, c)).fetchone()
+        if row:
+            return row["id"]
+    return None
+
+
+def _siem_log(db, alert_id, kind, detail, who=""):
+    db.execute("INSERT INTO siem_alert_log(alert_id, kind, detail, who, at) VALUES (?,?,?,?,?)",
+               (alert_id, kind, detail, who, datetime.now().isoformat(timespec="seconds")))
+
+
 def _siem_raise_alert(db, rule, title, severity, source_host, dest, event_id=None,
-                      window_hours=24):
+                      window_hours=24, source_ip=""):
     """Fold repeats into one open alert, keyed by rule+source+dest within a
-    window; otherwise start a new one. Keeps the queue readable."""
+    window; otherwise start a new one. Keeps the queue readable. A new alert is
+    enriched with its description, MITRE technique, confidence and affected
+    asset from local mappings."""
     now = datetime.now()
     since = (now - timedelta(hours=window_hours)).isoformat(timespec="seconds")
     nowiso = now.isoformat(timespec="seconds")
     row = db.execute(
         "SELECT id FROM siem_alert WHERE rule=? AND IFNULL(source_host,'')=? "
-        "AND IFNULL(dest,'')=? AND status IN ('new','ack','escalated') "
+        "AND IFNULL(dest,'')=? AND status IN ('New','Investigating','Contained') "
         "AND last_seen>=? ORDER BY id DESC LIMIT 1",
         (rule, source_host or "", dest or "", since)).fetchone()
     if row:
@@ -5202,11 +5261,17 @@ def _siem_raise_alert(db, rule, title, severity, source_host, dest, event_id=Non
                    (nowiso, severity, row["id"]))
         aid = row["id"]
     else:
+        mitre = siem.rule_mitre(rule)
+        mitre_str = f"{mitre[0]} {mitre[1]}" if mitre else ""
+        asset_id = _siem_resolve_asset(db, source_ip, source_host, dest)
         cur = db.execute(
-            "INSERT INTO siem_alert(rule, title, severity, status, source_host, dest, "
-            "count, first_seen, last_seen) VALUES (?,?,?,'new',?,?,1,?,?)",
-            (rule, title, severity, source_host or "", dest or "", nowiso, nowiso))
+            "INSERT INTO siem_alert(rule, title, severity, status, source_host, source_ip, "
+            "dest, asset_id, description, mitre, confidence, count, first_seen, last_seen) "
+            "VALUES (?,?,?,'New',?,?,?,?,?,?,?,1,?,?)",
+            (rule, title, severity, source_host or "", source_ip or "", dest or "", asset_id,
+             siem.rule_description(rule), mitre_str, siem.rule_confidence(rule), nowiso, nowiso))
         aid = cur.lastrowid
+        _siem_log(db, aid, "created", f"Alert raised: {title}")
         _siem_notify_new_alert(db, aid, severity, title)   # tell the team, once
     if event_id:
         db.execute("INSERT INTO siem_alert_event(alert_id, event_id) VALUES (?,?)",
@@ -5230,7 +5295,8 @@ def _siem_store_events(db, events, approved=None):
         alerts += siem.custom_event_alerts(ev, custom)
         for a in alerts:
             _siem_raise_alert(db, a["rule"], a["title"], a["severity"],
-                              ev.get("source_host"), ev.get("dest"), eid)
+                              ev.get("source_host"), ev.get("dest"), eid,
+                              source_ip=ev.get("source_ip", ""))
             n_al += 1
     db.commit()
     return n_ev, n_al
@@ -5285,7 +5351,8 @@ def _siem_tick():
             src = r["source_ip"] or r["source_host"] or "unknown"
             _siem_raise_alert(db, "failed_login_burst",
                               f"{r['n']} failed logins from {src}", "High",
-                              r["source_host"] or src, "", None, window_hours=1)
+                              r["source_host"] or src, "", None, window_hours=1,
+                              source_ip=r["source_ip"] or "")
         _siem_custom_windowed(db, _siem_custom_rules(db))   # user-defined correlation
         db.commit()
         days = _safe_port(get_setting(db, "siem_retention_days", "30"), default=30)
@@ -5294,7 +5361,7 @@ def _siem_tick():
             db.execute("DELETE FROM siem_alert_event WHERE event_id IN "
                        "(SELECT id FROM siem_event WHERE received_at<?)", (cutoff,))
             db.execute("DELETE FROM siem_event WHERE received_at<?", (cutoff,))
-            db.execute("DELETE FROM siem_alert WHERE status='closed' AND last_seen<?", (cutoff,))
+            db.execute("DELETE FROM siem_alert WHERE status IN ('Resolved','False positive') AND last_seen<?", (cutoff,))
             db.commit()
     except Exception:
         pass
@@ -5346,34 +5413,94 @@ def siem_alerts():
     sev = request.args.get("severity", "")
     q = (request.args.get("q", "") or "").strip()
     where, params = [], []
+    owner = (request.args.get("owner", "") or "").strip()
+    asset = (request.args.get("asset", "") or "").strip()
+    date_from = (request.args.get("from", "") or "").strip()
+    date_to = (request.args.get("to", "") or "").strip()
     if status == "open":
-        where.append("status IN ('new','ack','escalated')")
-    elif status in ("new", "ack", "escalated", "closed"):
-        where.append("status=?")
+        where.append("status IN ('New','Investigating','Contained')")
+    elif status in siem.ALERT_STATUSES:
+        where.append("a.status=?")
         params.append(status)
     if sev in siem.SEVERITIES:
         where.append("a.severity=?")
         params.append(sev)
+    if owner.isdigit():
+        where.append("a.owner_user_id=?")
+        params.append(int(owner))
+    elif owner == "none":
+        where.append("a.owner_user_id IS NULL")
+    if asset.isdigit():
+        where.append("a.asset_id=?")
+        params.append(int(asset))
+    if date_from:
+        where.append("a.last_seen>=?")
+        params.append(date_from)
+    if date_to:
+        where.append("a.last_seen<=?")
+        params.append(date_to + "T23:59:59")
     if q:
-        where.append("(a.title LIKE ? OR a.source_host LIKE ? OR a.dest LIKE ?)")
-        params += [f"%{q}%"] * 3
-    sql = ("SELECT a.*, u.display_name AS owner_name FROM siem_alert a "
-           "LEFT JOIN users u ON u.id=a.owner_user_id")
+        where.append("(a.title LIKE ? OR a.source_host LIKE ? OR a.source_ip LIKE ? OR a.dest LIKE ?)")
+        params += [f"%{q}%"] * 4
+    sql = ("SELECT a.*, u.display_name AS owner_name, "
+           "ast.hostname AS asset_hostname, ast.ip AS asset_ip "
+           "FROM siem_alert a LEFT JOIN users u ON u.id=a.owner_user_id "
+           "LEFT JOIN assets ast ON ast.id=a.asset_id")
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += (" ORDER BY CASE a.status WHEN 'escalated' THEN 0 WHEN 'new' THEN 1 "
-            "WHEN 'ack' THEN 2 ELSE 3 END, "
-            "CASE a.severity WHEN 'Critical' THEN 0 WHEN 'High' THEN 1 "
+    # Sort by severity, then newest, as the triage default.
+    sql += (" ORDER BY CASE a.severity WHEN 'Critical' THEN 0 WHEN 'High' THEN 1 "
             "WHEN 'Medium' THEN 2 WHEN 'Low' THEN 3 ELSE 4 END, a.last_seen DESC LIMIT 500")
     alerts = [dict(r) for r in db.execute(sql, params)]
     counts = {k: db.execute("SELECT COUNT(*) FROM siem_alert WHERE status=?", (k,)).fetchone()[0]
-              for k in ("new", "ack", "escalated", "closed")}
-    counts["open"] = counts["new"] + counts["ack"] + counts["escalated"]
+              for k in siem.ALERT_STATUSES}
+    counts["open"] = counts["New"] + counts["Investigating"] + counts["Contained"]
     ev_total = db.execute("SELECT COUNT(*) FROM siem_event").fetchone()[0]
+    users = db.execute("SELECT id, display_name, username FROM users WHERE active=1 "
+                       "ORDER BY display_name").fetchall()
+    assets = db.execute("SELECT id, ip, hostname FROM assets ORDER BY hostname, ip").fetchall()
     return render_template(
         "siem_alerts.html", alerts=alerts, status=status, sev=sev, q=q, counts=counts,
-        severities=siem.SEVERITIES, rule_labels=siem.RULE_LABELS, cfg=_siem_cfg(db),
+        owner=owner, asset=asset, date_from=date_from, date_to=date_to,
+        severities=siem.SEVERITIES, statuses=siem.ALERT_STATUSES,
+        rule_labels=siem.RULE_LABELS, cfg=_siem_cfg(db), users=users, assets=assets,
         ev_total=ev_total, can_manage=auth.can_import_or_scan(auth.current_user(db)))
+
+
+def _event_outcome(ev):
+    """Classify an event as success, failure or other for the Investigate view."""
+    et = (ev.get("event_type") or "")
+    act = (ev.get("action") or "").lower()
+    if et == "auth_success" or any(w in act for w in ("success", "accept", "allow", "ok")):
+        return "success"
+    if et == "auth_failure" or any(w in act for w in ("fail", "deny", "denied", "block", "reject", "invalid")):
+        return "failure"
+    return "other"
+
+
+def _alert_attempts(events):
+    """Summarise what the source attempted: group the events by target (the
+    destination, or the username for auth), with counts, outcomes and the last
+    time seen. The most recent target is flagged."""
+    groups = {}
+    order = []
+    for e in events:  # events arrive newest-first
+        label = e.get("dest") or e.get("username") or e.get("source_host") or e.get("source_ip") or "-"
+        g = groups.get(label)
+        if not g:
+            g = {"label": label, "count": 0, "success": 0, "failure": 0, "other": 0,
+                 "last": e.get("ts") or e.get("received_at") or "", "action": e.get("action") or ""}
+            groups[label] = g
+            order.append(label)
+        g["count"] += 1
+        g[_event_outcome(e)] += 1
+    rows = [groups[l] for l in order]
+    rows.sort(key=lambda g: g["count"], reverse=True)
+    most_recent = order[0] if order else None
+    totals = {"success": sum(g["success"] for g in rows),
+              "failure": sum(g["failure"] for g in rows),
+              "other": sum(g["other"] for g in rows)}
+    return rows, most_recent, totals
 
 
 @app.route("/siem/alert/<int:aid>")
@@ -5381,18 +5508,30 @@ def siem_alerts():
 def siem_alert_detail(aid):
     db = get_db()
     a = db.execute(
-        "SELECT a.*, u.display_name AS owner_name FROM siem_alert a "
-        "LEFT JOIN users u ON u.id=a.owner_user_id WHERE a.id=?", (aid,)).fetchone()
+        "SELECT a.*, u.display_name AS owner_name, ast.hostname AS asset_hostname, "
+        "ast.ip AS asset_ip, e.name AS engagement_name "
+        "FROM siem_alert a LEFT JOIN users u ON u.id=a.owner_user_id "
+        "LEFT JOIN assets ast ON ast.id=a.asset_id "
+        "LEFT JOIN engagement e ON e.id=a.engagement_id WHERE a.id=?", (aid,)).fetchone()
     if not a:
         abort(404)
     events = [dict(r) for r in db.execute(
         "SELECT e.* FROM siem_event e JOIN siem_alert_event ae ON ae.event_id=e.id "
         "WHERE ae.alert_id=? ORDER BY e.id DESC LIMIT 200", (aid,))]
+    attempts, most_recent, totals = _alert_attempts(events)
+    actions = db.execute("SELECT * FROM siem_alert_action WHERE alert_id=? ORDER BY id", (aid,)).fetchall()
+    done_kinds = {r["kind"] for r in actions}
+    timeline = db.execute("SELECT * FROM siem_alert_log WHERE alert_id=? ORDER BY id", (aid,)).fetchall()
     users = db.execute(
         "SELECT id, display_name, username FROM users WHERE active=1 ORDER BY display_name").fetchall()
+    engagements = db.execute("SELECT id, name, status FROM engagement ORDER BY id DESC").fetchall()
     return render_template(
         "siem_alert_detail.html", a=dict(a), events=events, users=users,
-        rule_labels=siem.RULE_LABELS,
+        attempts=attempts, most_recent=most_recent, totals=totals,
+        actions=actions, done_kinds=done_kinds, timeline=timeline,
+        response_actions=siem.RESPONSE_ACTIONS, statuses=siem.ALERT_STATUSES,
+        open_statuses=siem.ALERT_OPEN, engagements=engagements,
+        rule_labels=siem.RULE_LABELS, mitre_url="https://attack.mitre.org/techniques/",
         can_manage=auth.can_import_or_scan(auth.current_user(db)))
 
 
@@ -5405,16 +5544,35 @@ def siem_alert_action(aid):
     if not a:
         abort(404)
     act = request.form.get("action", "")
+    who = me["display_name"] or me["username"]
+    nowiso = datetime.now().isoformat(timespec="seconds")
     if act == "status":
         st = request.form.get("status", "")
-        if st in ("new", "ack", "escalated", "closed"):
-            if st == "closed":
-                db.execute("UPDATE siem_alert SET status=?, closed_by=?, closed_at=? WHERE id=?",
-                           (st, me["username"], datetime.now().isoformat(timespec="seconds"), aid))
-            else:
-                db.execute("UPDATE siem_alert SET status=?, closed_by=NULL, closed_at=NULL WHERE id=?",
-                           (st, aid))
-            auth.log_activity(db, me["id"], None, "siem", f"alert #{aid} set to {st}")
+        if st not in siem.ALERT_STATUSES:
+            flash("Unknown status.")
+            return redirect(url_for("siem_alert_detail", aid=aid))
+        # Closing needs a resolution note; a false positive needs a reason.
+        if st == "Resolved":
+            note = (request.form.get("resolution", "") or "").strip()
+            if not note:
+                flash("Add a resolution note before resolving the alert.")
+                return redirect(url_for("siem_alert_detail", aid=aid) + "#respond")
+            db.execute("UPDATE siem_alert SET status=?, resolution=?, closed_by=?, closed_at=? WHERE id=?",
+                       (st, note[:4000], me["username"], nowiso, aid))
+            _siem_log(db, aid, "status", f"Resolved: {note[:200]}", who)
+        elif st == "False positive":
+            reason = (request.form.get("fp_reason", "") or "").strip()
+            if not reason:
+                flash("Give a reason before marking it a false positive.")
+                return redirect(url_for("siem_alert_detail", aid=aid) + "#respond")
+            db.execute("UPDATE siem_alert SET status=?, fp_reason=?, closed_by=?, closed_at=? WHERE id=?",
+                       (st, reason[:4000], me["username"], nowiso, aid))
+            _siem_log(db, aid, "status", f"Marked false positive: {reason[:200]}", who)
+        else:
+            db.execute("UPDATE siem_alert SET status=?, closed_by=NULL, closed_at=NULL WHERE id=?",
+                       (st, aid))
+            _siem_log(db, aid, "status", f"Status set to {st}", who)
+        auth.log_activity(db, me["id"], None, "siem", f"alert #{aid} set to {st}")
     elif act == "assign":
         uid = request.form.get("owner_user_id") or ""
         uid = int(uid) if uid.isdigit() else None
@@ -5425,13 +5583,71 @@ def siem_alert_action(aid):
                                      a["title"], url_for("siem_alert_detail", aid=aid), "siem")
             except Exception:
                 pass
+        target = db.execute("SELECT display_name FROM users WHERE id=?", (uid,)).fetchone() if uid else None
+        _siem_log(db, aid, "assign", f"Owner set to {target['display_name'] if target else 'unassigned'}", who)
         auth.log_activity(db, me["id"], None, "siem", f"alert #{aid} reassigned")
     elif act == "note":
         note = (request.form.get("notes", "") or "").strip()[:4000]
         db.execute("UPDATE siem_alert SET notes=? WHERE id=?", (note, aid))
+        _siem_log(db, aid, "note", "Notes updated", who)
+    elif act == "respond":
+        kind = request.form.get("kind", "")
+        if kind not in siem.RESPONSE_ACTION_LABELS:
+            flash("Choose a response action.")
+            return redirect(url_for("siem_alert_detail", aid=aid) + "#respond")
+        note = (request.form.get("note", "") or "").strip()[:1000]
+        db.execute("INSERT INTO siem_alert_action(alert_id, kind, note, done_by, done_at) "
+                   "VALUES (?,?,?,?,?)", (aid, kind, note, who, nowiso))
+        _siem_log(db, aid, "action", f"{siem.RESPONSE_ACTION_LABELS[kind]}"
+                  + (f": {note}" if note else ""), who)
+        auth.log_activity(db, me["id"], None, "siem", f"alert #{aid}: {kind}")
+    elif act == "engagement":
+        eid = request.form.get("engagement_id") or ""
+        eid = int(eid) if eid.isdigit() else None
+        db.execute("UPDATE siem_alert SET engagement_id=? WHERE id=?", (eid, aid))
+        _siem_log(db, aid, "link", "Linked to an engagement" if eid else "Unlinked from engagement", who)
     db.commit()
     flash("Alert updated.")
     return redirect(url_for("siem_alert_detail", aid=aid))
+
+
+@app.route("/siem/alert/<int:aid>/finding", methods=["POST"])
+@auth.role_required("admin", "editor")
+def siem_alert_to_finding(aid):
+    """Turn an alert into a finding, pre-filled in the five-part format with the
+    alert's evidence attached."""
+    db = get_db()
+    me = auth.current_user(db)
+    a = db.execute("SELECT * FROM siem_alert WHERE id=?", (aid,)).fetchone()
+    if not a:
+        abort(404)
+    host = a["source_host"] or a["source_ip"] or a["dest"] or "unknown"
+    events = db.execute(
+        "SELECT e.* FROM siem_event e JOIN siem_alert_event ae ON ae.event_id=e.id "
+        "WHERE ae.alert_id=? ORDER BY e.id DESC LIMIT 50", (aid,)).fetchall()
+    ev_lines = "\n".join(
+        f"{(e['ts'] or e['received_at'] or '')[:19]}  {e['source_host'] or e['source_ip'] or '-'}  "
+        f"{e['action'] or '-'}  {e['message'] or ''}".strip() for e in events)
+    evidence = (f"SIEM alert: {a['title']}\n{a['description'] or ''}\n"
+                f"Seen {a['count']} time(s) between {a['first_seen']} and {a['last_seen']}.\n"
+                f"Source {a['source_ip'] or a['source_host'] or '-'}"
+                + (f", destination {a['dest']}" if a["dest"] else "")
+                + (f"\nMITRE ATT&CK: {a['mitre']}" if a["mitre"] else "")
+                + (f"\n\nEvents:\n{ev_lines}" if ev_lines else ""))
+    now = datetime.now().isoformat(timespec="seconds")
+    db.execute(
+        "INSERT INTO findings(ip_hostname, vulnerability, synopsis, evidence_observed, "
+        "reported_risk, remediation_status, engagement_id, source_tool, detection_date, "
+        "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (host, a["title"], a["description"] or "", evidence,
+         a["severity"], "Pending", a["engagement_id"], "SIEM alert",
+         date.today().isoformat(), now, now))
+    fid = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+    _siem_log(db, aid, "finding", f"Created finding #{fid}", me["display_name"] or me["username"])
+    db.commit()
+    auth.log_activity(db, me["id"], fid, "created", f"from SIEM alert #{aid}")
+    flash("Finding created from the alert. Fill in the impact, recommendation and limitation.")
+    return redirect(url_for("finding_edit", fid=fid))
 
 
 @app.route("/siem/events")
@@ -5645,7 +5861,7 @@ def _siem_dashboard_metrics(db):
     by_sev = rows("SELECT severity, COUNT(*) n FROM siem_event GROUP BY severity")
     by_sev.sort(key=lambda d: sev_order.get(d["severity"], 99))
     open_by_sev = rows("SELECT severity, COUNT(*) n FROM siem_alert "
-                       "WHERE status IN ('new','ack','escalated') GROUP BY severity")
+                       "WHERE status IN ('New','Investigating','Contained') GROUP BY severity")
     open_by_sev.sort(key=lambda d: sev_order.get(d["severity"], 99))
     vol = {r["hr"]: r["n"] for r in db.execute(
         "SELECT substr(received_at,1,13) hr, COUNT(*) n FROM siem_event "
@@ -5658,8 +5874,8 @@ def _siem_dashboard_metrics(db):
     return dict(
         total=scalar("SELECT COUNT(*) FROM siem_event"),
         last24=scalar("SELECT COUNT(*) FROM siem_event WHERE received_at>=?", since24),
-        open=scalar("SELECT COUNT(*) FROM siem_alert WHERE status IN ('new','ack','escalated')"),
-        urgent=scalar("SELECT COUNT(*) FROM siem_alert WHERE status IN ('new','ack','escalated') "
+        open=scalar("SELECT COUNT(*) FROM siem_alert WHERE status IN ('New','Investigating','Contained')"),
+        urgent=scalar("SELECT COUNT(*) FROM siem_alert WHERE status IN ('New','Investigating','Contained') "
                       "AND severity IN ('Critical','High')"),
         by_sev=by_sev, open_by_sev=open_by_sev,
         by_type=rows("SELECT event_type, COUNT(*) n FROM siem_event GROUP BY event_type ORDER BY n DESC"),
