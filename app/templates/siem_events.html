@@ -3,11 +3,19 @@
 {% block page_label %}SIEM events{% endblock %}
 {% block body %}
 
+{% macro tri_btn(eid, state, label, cls='') %}
+<form method="post" action="{{ url_for('siem_event_triage', eid=eid) }}" class="tri-f">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="state" value="{{ state }}">
+  <button class="tri-b {{ cls }}" type="submit">{{ label }}</button>
+</form>
+{% endmacro %}
+
 <div class="page-head">
   <div>
     <p class="crumb"><a href="{{ url_for('siem_alerts') }}">SIEM alerts</a> ›</p>
     <h1>Events</h1>
-    <p class="lede">Every log event Argus has collected, newest first. {{ total }} stored. Use this to search raw activity, or import a file to get started.</p>
+    <p class="lede">Every log event Argus has collected, newest first. {{ total }} stored. Search and filter the raw activity, and triage events: mark the noise, note what you have reviewed, or flag one as an alert. Marking is always reversible.</p>
   </div>
   <div class="head-actions">
     <a class="btn ghost" href="{{ url_for('siem_alerts') }}">← Alerts</a>
@@ -26,6 +34,13 @@
 </div>
 {% endif %}
 
+<div class="tri-summary">
+  <a class="tri-pill {{ 'on' if not tri }}" href="{{ url_for('siem_events') }}">All</a>
+  {% for s in triage_states %}
+  <a class="tri-pill t-{{ s|lower }} {{ 'on' if tri==s }}" href="{{ url_for('siem_events') }}?triage={{ s }}">{{ s }} <b>{{ triage_counts.get(s, 0) }}</b></a>
+  {% endfor %}
+</div>
+
 <form class="toolbar" method="get" action="{{ url_for('siem_events') }}" style="margin:14px 0">
   <input type="text" name="q" value="{{ q }}" placeholder="Search message, host, IP, user or destination" style="flex:1;min-width:180px">
   <select name="type">
@@ -36,9 +51,25 @@
     <option value="">Any severity</option>
     {% for s in severities %}<option value="{{ s }}" {{ 'selected' if sev==s }}>{{ s }}</option>{% endfor %}
   </select>
+  <select name="triage">
+    <option value="">Any state</option>
+    {% for s in triage_states %}<option value="{{ s }}" {{ 'selected' if tri==s }}>{{ s }}</option>{% endfor %}
+  </select>
   <button class="btn" type="submit">Filter</button>
-  {% if q or et or sev %}<a class="btn ghost" href="{{ url_for('siem_events') }}">Clear</a>{% endif %}
+  {% if q or et or sev or tri %}<a class="btn ghost" href="{{ url_for('siem_events') }}">Clear</a>{% endif %}
 </form>
+
+{% if can_manage and events %}
+<form class="bulk-bar" method="post" action="{{ url_for('siem_events_triage_bulk') }}">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="type" value="{{ et }}">
+  <input type="hidden" name="severity" value="{{ sev }}"><input type="hidden" name="triage" value="{{ tri }}">
+  <span class="bulk-label">Apply to every event matching this filter:</span>
+  <button class="btn sm" name="state" value="Reviewed" type="submit">Mark reviewed</button>
+  <button class="btn sm" name="state" value="Noise" type="submit">Mark noise</button>
+  <button class="btn ghost sm" name="state" value="New" type="submit">Reset to new</button>
+</form>
+{% endif %}
 
 {% if not events %}
 <div class="empty"><h3>No events</h3><p>Nothing matches yet. Turn on a log source in Settings, or import a file above.</p></div>
@@ -46,7 +77,7 @@
 <div class="table-scroll"><table class="grid">
   <thead><tr>
     <th>Time</th><th>Source host</th><th>Source IP</th><th>User</th>
-    <th>Destination</th><th>Action</th><th>Severity</th><th>Type</th><th>Message</th>
+    <th>Destination</th><th>Action</th><th>Severity</th><th>Type</th><th>Message</th><th>Triage</th>
   </tr></thead>
   <tbody>
     {% for e in events %}
@@ -59,7 +90,18 @@
       <td class="nowrap">{{ e.action or '-' }}</td>
       <td class="nowrap"><span class="risk {{ e.severity }}">{{ e.severity }}</span></td>
       <td class="nowrap"><span class="pill">{{ e.event_type.replace('_',' ') }}</span></td>
-      <td style="max-width:360px">{{ e.message or '' }}</td>
+      <td style="max-width:320px">{{ e.message or '' }}</td>
+      <td class="tri-cell">
+        <span class="trichip t-{{ e.triage|lower }}"{% if e.triage_reason %} title="{{ e.triage_reason }}"{% endif %}>{{ e.triage }}{% if e.auto %} · auto{% endif %}</span>
+        {% if can_manage %}
+        <div class="tri-actions">
+          {% if e.triage != 'Reviewed' %}{{ tri_btn(e.id, 'Reviewed', 'Reviewed') }}{% endif %}
+          {% if e.triage != 'Noise' %}{{ tri_btn(e.id, 'Noise', 'Noise') }}{% endif %}
+          {% if e.triage != 'Escalated' %}{{ tri_btn(e.id, 'Escalated', 'Flag', 'flag') }}{% endif %}
+          {% if e.triage != 'New' %}{{ tri_btn(e.id, 'New', 'Reset', 'ghost') }}{% endif %}
+        </div>
+        {% endif %}
+      </td>
     </tr>
     {% endfor %}
   </tbody>
