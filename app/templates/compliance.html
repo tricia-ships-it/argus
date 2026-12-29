@@ -35,18 +35,29 @@
     <h3>{{ fw }}</h3>
     <div class="card-sub">{{ coverage[fw]|length }} control area{{ '' if coverage[fw]|length==1 else 's' }} with findings</div>
     {% for c in coverage[fw] %}
-    <div class="comp-row">
-      <div class="comp-ctrl">
-        <span class="comp-id">{{ c.id }}</span>
-        <span class="comp-title">{{ c.title }}</span>
-      </div>
-      <div class="comp-meter"><span class="seg {{ c.max_sev or 'Information' }}" style="width:{{ (100 * c.open / (c.count or 1))|round }}%"></span></div>
-      <div class="comp-nums">
-        <span class="risk {{ c.max_sev or 'Information' }} sm">{{ c.max_sev or '-' }}</span>
-        <span class="mono">{{ c.open }} open</span>
-        <span class="muted mono">/ {{ c.count }}</span>
-      </div>
-    </div>
+    <details class="comp-item">
+      <summary class="comp-row">
+        <div class="comp-ctrl">
+          <span class="comp-id">{{ c.id }}</span>
+          <span class="comp-title">{{ c.title }}</span>
+        </div>
+        <div class="comp-meter"><span class="seg {{ c.max_sev or 'Information' }}" style="width:{{ (100 * c.open / (c.count or 1))|round }}%"></span></div>
+        <div class="comp-nums">
+          <span class="risk {{ c.max_sev or 'Information' }} sm">{{ c.max_sev or '-' }}</span>
+          <span class="mono">{{ c.open }} open</span>
+          <span class="muted mono">/ {{ c.count }}</span>
+        </div>
+      </summary>
+      <ul class="comp-findings">
+        {% for fid in c.finding_ids|unique %}{% set f = fmap.get(fid) %}{% if f %}
+        <li><a href="{{ url_for('finding_detail', fid=fid) }}">
+          <span class="risk {{ f.sev }} sm">{{ f.sev }}</span>
+          <span class="cf-title">{{ f.title }}</span>
+          {% if f.status %}<span class="muted mono cf-status">{{ f.status }}</span>{% endif %}
+        </a></li>
+        {% endif %}{% endfor %}
+      </ul>
+    </details>
     {% else %}
     <p class="muted">No mapped findings.</p>
     {% endfor %}

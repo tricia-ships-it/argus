@@ -1569,3 +1569,41 @@ tr.sev-row.High td:first-child { box-shadow: inset 3px 0 0 var(--high); }
   .lo-arow.is-crit::after { animation: none; }
   .lo-live-dot, .lo-level i { animation: none; }
 }
+
+/* ===========================================================================
+   Click-through on charts and summaries: drill from a number to the data.
+   =========================================================================== */
+/* SIEM overview rows and key-value lines that link to a filtered view */
+.drill-row { display: block; margin: 8px -6px; padding: 4px 6px; border-radius: 8px;
+  color: inherit; text-decoration: none; transition: background var(--dur-1, .15s) var(--ease, ease); }
+.drill-row:hover { background: var(--panel-2); }
+.kv.drill-kv { text-decoration: none; color: inherit; border-radius: 8px; padding: 7px 6px;
+  margin: 0 -6px; transition: background var(--dur-1, .15s) var(--ease, ease); }
+.kv.drill-kv:hover { background: var(--panel-2); }
+
+/* Clickable chart legend rows and horizontal bars */
+.legend .li-link { cursor: pointer; border-radius: 6px; padding: 2px 4px; margin: 0 -4px;
+  transition: background var(--dur-1, .15s) var(--ease, ease); }
+.legend .li-link:hover { background: var(--panel-2); }
+.hbar-link { cursor: pointer; border-radius: 6px; transition: background var(--dur-1, .15s) var(--ease, ease); }
+.hbar-link:hover { background: var(--panel-2); }
+.donut-wrap svg circle[role="link"]:hover, .donut-wrap svg circle:hover { filter: brightness(1.12); }
+
+/* Compliance coverage: expand a control area to its findings */
+.comp-item { border-bottom: 1px solid var(--line-soft, var(--line)); }
+.comp-item:last-child { border-bottom: 0; }
+.comp-item > summary { list-style: none; cursor: pointer; }
+.comp-item > summary::-webkit-details-marker { display: none; }
+.comp-item > summary.comp-row { border-bottom: 0; position: relative; }
+.comp-item > summary.comp-row::after { content: "\203A"; position: absolute; right: -2px; top: 50%;
+  transform: translateY(-50%) rotate(0deg); color: var(--ink-faint); transition: transform var(--dur-1, .15s) var(--ease, ease); }
+.comp-item[open] > summary.comp-row::after { transform: translateY(-50%) rotate(90deg); }
+.comp-item > summary:hover .comp-title { color: var(--accent-strong, var(--accent)); }
+.comp-findings { list-style: none; margin: 2px 0 12px; padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--line); }
+.comp-findings li a { display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  border-radius: 7px; color: inherit; text-decoration: none;
+  transition: background var(--dur-1, .15s) var(--ease, ease); }
+.comp-findings li a:hover { background: var(--panel-2); }
+.comp-findings .cf-title { flex: 1; font-size: 13px; }
+.comp-findings .cf-status { font-size: 11px; white-space: nowrap; }

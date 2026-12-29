@@ -2941,8 +2941,15 @@ def compliance_view():
     cov = compliance.coverage(rows, enabled, packs=packs)
     all_frameworks = [{**f, "checked": f["id"] in enabled}
                       for f in compliance.all_frameworks(packs)]
+    # A lookup so the coverage page can list the actual findings behind each
+    # control area and link each one to its detail page.
+    fmap = {r["id"]: {
+        "title": r.get("vulnerability") or r.get("synopsis") or f"Finding #{r['id']}",
+        "sev": r.get("actual_risk_classification") or r.get("reported_risk") or "Information",
+        "status": r.get("remediation_status") or "",
+    } for r in rows}
     return render_template("compliance.html", coverage=cov, frameworks=list(cov.keys()),
-                           all_frameworks=all_frameworks, total=len(rows))
+                           all_frameworks=all_frameworks, total=len(rows), fmap=fmap)
 
 
 # ===========================================================================
