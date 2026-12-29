@@ -1406,6 +1406,20 @@ label.check input { width: auto; }
 .login-help p { margin: 8px 0 0; line-height: 1.5; }
 .login-help code { background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 12px; }
 
+/* ===========================================================================
+   Rules of Engagement prefill: upload box, review banner, highlighted fields.
+   =========================================================================== */
+.roe-prefill { border: 1px dashed var(--accent-dim); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+.roe-prefill-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.roe-prefill-row input[type="file"] { flex: 1; min-width: 220px; }
+.roe-banner { border: 1px solid var(--high); background: var(--high-bg); color: var(--ink);
+  border-radius: var(--radius); padding: 12px 14px; margin: 14px 0; font-size: 14px; }
+.roe-banner strong { color: var(--high); }
+.field.needs-review > label { color: var(--high); font-weight: 600; }
+.field.needs-review > label::after { content: " · needs review"; font-weight: 500; color: var(--high);
+  font-size: 11px; letter-spacing: .02em; }
+.field.needs-review input, .field.needs-review textarea, .field.needs-review select {
+  border-color: var(--high); box-shadow: 0 0 0 1px color-mix(in srgb, var(--high) 35%, transparent); }
 /* ===== alert presentation ===== */
 .alert-desc { font-size: 12px; margin: 2px 0; max-width: 520px; }
 .alert-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 3px; }

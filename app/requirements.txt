@@ -18,6 +18,13 @@ openpyxl==3.1.5
 # HTML page. Remove this line if you don't need native PDF output.
 reportlab==5.0.1
 
+# Optional: read the text of a signed Rules of Engagement PDF so the engagement
+# form can prefill itself. Without it, prefill still works from Word (.docx) and
+# text files and from pasted text; only PDF reading is skipped, with a clear
+# message. Scanned or image-only PDFs have no text layer and are not read either
+# way.
+pypdf>=4,<7
+
 # Optional — production WSGI server for hosting to a team (recommended over the
 # Flask dev server). Run with:  waitress-serve --listen=0.0.0.0:8080 wsgi:app
 waitress==3.0.2

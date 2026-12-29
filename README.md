@@ -171,6 +171,18 @@ filled in. A short RoE summary stays pinned to the top of the engagement page so
 the rules are always in view. When a finding is linked to an asset that is not in
 scope, or is on the out-of-scope list, the finding page shows a clear warning.
 
+**Prefill from a signed document.** On the new-engagement page you can upload the
+signed Rules of Engagement, or paste its text, and Argus reads it and fills in
+what it recognises: the authorisation, objective, scope targets, test window,
+techniques, tester IPs and contacts. Anything it could not find, or that needs a
+second look such as the exact times on the test window, is highlighted so you can
+complete it. Nothing is saved until you review and create the engagement, so the
+document is a starting point, not the final word. Scope targets that match a host
+in your asset register are linked to it automatically. Word (.docx) and text
+files and pasted text work with nothing extra to install; PDF reading uses the
+optional `pypdf` library, and a scanned or image-only PDF has no text to read, so
+for those you paste the text instead.
+
 **Findings have five parts:** the **finding** (the weakness that was shown), the
 **evidence** (what was directly observed, with screenshots or scanner output
 attached), the **impact** (what could happen if it were misused), the

@@ -44,6 +44,7 @@ import zoho
 import siem
 import mfa
 import engagement as engagement_mod
+import roe_extract
 import scanflow
 import scanrunner
 from siem_listener import listener as syslog_listener
@@ -2116,6 +2117,81 @@ def engagements_list():
     return render_template("engagements.html", items=items, statuses=engagement_mod.STATUSES)
 
 
+def _roe_form_defaults():
+    """Template variables the engagement form expects, at their neutral values.
+    The prefill route overrides these with what it read from the document."""
+    return {"prefill": False, "highlight": [], "scope_in_text": "", "scope_out_text": "",
+            "contacts_text": "", "scope_missing": False, "contacts_missing": False}
+
+
+def _asset_id_for(db, label):
+    lab = (label or "").strip()
+    if not lab:
+        return None
+    a = db.execute("SELECT id FROM assets WHERE ip=? OR lower(hostname)=lower(?) LIMIT 1",
+                   (lab, lab)).fetchone()
+    return a["id"] if a else None
+
+
+def _persist_scope_contacts(db, eid):
+    """Insert scope targets and contacts from the engagement form's optional
+    textareas. Scope targets are matched to the inventory by IP or hostname so
+    they link to an asset when one exists. Returns (scope_count, contact_count)."""
+    n_scope = 0
+    for kind, field in (("in", "scope_in"), ("out", "scope_out")):
+        for label in engagement_mod.parse_targets_text(request.form.get(field, "")):
+            db.execute("INSERT INTO engagement_scope(engagement_id, kind, asset_id, label) "
+                       "VALUES (?,?,?,?)", (eid, kind, _asset_id_for(db, label), label))
+            n_scope += 1
+    n_contact = 0
+    for c in engagement_mod.parse_contacts_text(request.form.get("contacts_text", "")):
+        db.execute("INSERT INTO engagement_contact(engagement_id, name, role, phone, side) "
+                   "VALUES (?,?,?,?,?)", (eid, c["name"], c["role"], c["phone"], c["side"]))
+        n_contact += 1
+    return n_scope, n_contact
+
+
+@app.route("/engagements/new/prefill", methods=["POST"])
+@auth.role_required("admin", "editor")
+def engagement_prefill():
+    """Read a signed RoE document (uploaded or pasted) and re-render the new
+    engagement form with everything it could recognise filled in, and whatever
+    is still missing highlighted for the person to complete. Nothing is saved."""
+    source = "the pasted text"
+    f = request.files.get("roe_file")
+    text, note = "", ""
+    if f and f.filename:
+        text, note = roe_extract.extract_text(f.filename, f.read())
+        source = f.filename
+    else:
+        text = request.form.get("roe_text", "").strip()
+        if not text:
+            flash("Upload a document or paste the text to read from.")
+            return redirect(url_for("engagement_new"))
+    if not text:
+        flash(note or "Could not read any text from that document.")
+        return redirect(url_for("engagement_new"))
+
+    r = engagement_mod.parse_roe_text(text)
+    e = dict(r["fields"])
+    contacts_text = "\n".join(
+        ", ".join(p for p in (c["name"], c["role"], c["phone"]) if p)
+        + (" | tester" if c["side"] == "testing" else "")
+        for c in r["contacts"])
+    highlight = [m for m in r["missing"] if m in ENGAGEMENT_FIELDS or m == "name"]
+    flash(f"Read {len(r['found'])} field(s) from {source}. "
+          "Check the highlighted items, fill any blanks, then create the engagement.")
+    return render_template(
+        "engagement_form.html", e=e, is_new=True,
+        critical_options=engagement_mod.CRITICAL_HANDLING,
+        prefill=True, highlight=highlight,
+        scope_in_text="\n".join(r["scope_in"]),
+        scope_out_text="\n".join(r["scope_out"]),
+        contacts_text=contacts_text,
+        scope_missing=("scope_in" in r["missing"]),
+        contacts_missing=("contacts" in r["missing"]))
+
+
 @app.route("/engagements/new", methods=["GET", "POST"])
 @auth.role_required("admin", "editor")
 def engagement_new():
@@ -2137,12 +2213,18 @@ def engagement_new():
         db.execute(f"INSERT INTO engagement ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
                    [d[c] for c in cols])
         eid = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+        n_scope, n_contact = _persist_scope_contacts(db, eid)
         db.commit()
         auth.log_activity(db, me["id"], None, "created", f"engagement: {name}")
-        flash("Engagement created. Add scope, contacts and the authorisation next.")
+        if n_scope or n_contact:
+            flash(f"Engagement created with {n_scope} scope item(s) and {n_contact} contact(s). "
+                  "Review everything, then move it to In progress when ready.")
+        else:
+            flash("Engagement created. Add scope, contacts and the authorisation next.")
         return redirect(url_for("engagement_detail", eid=eid))
     return render_template("engagement_form.html", e={}, is_new=True,
-                           critical_options=engagement_mod.CRITICAL_HANDLING)
+                           critical_options=engagement_mod.CRITICAL_HANDLING,
+                           **_roe_form_defaults())
 
 
 @app.route("/engagement/<int:eid>")
@@ -2191,7 +2273,8 @@ def engagement_edit(eid):
         flash("Rules of Engagement saved.")
         return redirect(url_for("engagement_detail", eid=eid))
     return render_template("engagement_form.html", e=e, is_new=False,
-                           critical_options=engagement_mod.CRITICAL_HANDLING)
+                           critical_options=engagement_mod.CRITICAL_HANDLING,
+                           **_roe_form_defaults())
 
 
 @app.route("/engagement/<int:eid>/status", methods=["POST"])
