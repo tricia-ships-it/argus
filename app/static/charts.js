@@ -25,6 +25,22 @@
   const PALETTE = ["--accent", "--low", "--med", "--high", "--crit", "--info"];
   function paletteColor(i) { return cssVar(PALETTE[i % PALETTE.length]); }
 
+  // Make an element behave like a link: pointer, keyboard focus, and navigation
+  // on click or Enter. Used when a chart segment or row carries a href so the
+  // reader can click straight through to the data behind it.
+  function linkify(el, href, label) {
+    if (!href) return;
+    el.style.cursor = "pointer";
+    el.setAttribute("role", "link");
+    el.setAttribute("tabindex", "0");
+    if (label) el.setAttribute("aria-label", "View " + label);
+    const go = () => { window.location.href = href; };
+    el.addEventListener("click", go);
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+    });
+  }
+
   // ---- Donut chart -------------------------------------------------------
   // data: [{label, value}], returns an SVG element + legend built into container.
   function donut(container, data, opts) {
@@ -59,8 +75,13 @@
       seg.setAttribute("stroke-dashoffset", -offset * circ);
       seg.setAttribute("transform", `rotate(-90 ${cx} ${cy})`);
       const t = document.createElementNS(svgNS, "title");
-      t.textContent = `${d.label}: ${d.value} (${Math.round(frac * 100)}%)`;
+      t.textContent = `${d.label}: ${d.value} (${Math.round(frac * 100)}%)`
+        + (d.href ? " (click to view)" : "");
       seg.appendChild(t);
+      if (d.href) {
+        seg.style.cursor = "pointer";
+        seg.addEventListener("click", () => { window.location.href = d.href; });
+      }
       // draw-in: grow the arc from its start point
       if (reduce) {
         seg.setAttribute("stroke-dasharray", `${frac * circ} ${circ}`);
@@ -102,12 +123,13 @@
     const legend = document.createElement("div");
     legend.className = "legend";
     data.forEach((d) => {
-      const li = document.createElement("div"); li.className = "li";
+      const li = document.createElement("div"); li.className = "li" + (d.href ? " li-link" : "");
       const sw = document.createElement("span"); sw.className = "sw";
       sw.style.background = d.color || colorFor(d.label);
       const ln = document.createElement("span"); ln.className = "ln"; ln.textContent = d.label;
       const lv = document.createElement("span"); lv.className = "lv"; lv.textContent = d.value;
       li.appendChild(sw); li.appendChild(ln); li.appendChild(lv);
+      linkify(li, d.href, d.label);
       legend.appendChild(li);
     });
     wrap.appendChild(legend);
@@ -123,7 +145,7 @@
     const max = Math.max(1, ...data.map((d) => d.value));
     const box = document.createElement("div"); box.className = "hbars";
     data.forEach((d, i) => {
-      const row = document.createElement("div"); row.className = "hbar";
+      const row = document.createElement("div"); row.className = "hbar" + (d.href ? " hbar-link" : "");
       const label = document.createElement("div"); label.className = "hb-label";
       label.textContent = d.label; label.title = d.label;
       const track = document.createElement("div"); track.className = "hb-track";
@@ -133,6 +155,7 @@
       track.appendChild(fill);
       const val = document.createElement("div"); val.className = "hb-val"; val.textContent = d.value;
       row.appendChild(label); row.appendChild(track); row.appendChild(val);
+      linkify(row, d.href, d.label);
       box.appendChild(row);
       // animate after insert
       requestAnimationFrame(() => { fill.style.width = (100 * d.value / max) + "%"; });

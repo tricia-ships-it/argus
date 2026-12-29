@@ -216,11 +216,14 @@
 <script>
 function loadPosture() {
   fetch("{{ url_for('dashboard_data') }}").then(r => r.json()).then(d => {
+    const base = "{{ url_for('index') }}";
     const toArr = (obj) => Object.keys(obj).map(k => ({label: k, value: obj[k]})).filter(x => x.value > 0);
     const risk = document.getElementById('c-risk');
     const status = document.getElementById('c-status');
-    if (risk) VChart.donut(risk, toArr(d.by_actual_risk), {centerLabelText: 'findings'});
-    if (status) VChart.hbars(status, Object.keys(d.by_status).map(k => ({label:k, value:d.by_status[k]})), {byLabel: true});
+    if (risk) VChart.donut(risk, toArr(d.by_actual_risk).map(x => ({...x,
+      href: base + '?risk=' + encodeURIComponent(x.label)})), {centerLabelText: 'findings'});
+    if (status) VChart.hbars(status, Object.keys(d.by_status).map(k => ({label: k, value: d.by_status[k],
+      href: base + '?status=' + encodeURIComponent(k)})).filter(x => x.value > 0), {byLabel: true});
   }).catch(() => {});
 }
 loadPosture();

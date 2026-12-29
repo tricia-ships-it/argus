@@ -63,6 +63,10 @@ jobs:
         working-directory: app
         run: python test_roe_prefill.py
 
+      - name: Run the drill-down integration test
+        working-directory: app
+        run: python test_drilldowns.py
+
       - name: Run the alert presentation integration test
         working-directory: app
         run: python test_alerts.py
