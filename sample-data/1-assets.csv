@@ -1,0 +1,32 @@
+IP Address,Hostname,Description,Criticality,Type,Owner
+10.10.0.1,edge-fw-01,Perimeter firewall (internet edge),Critical,Network,Network Team
+10.10.0.2,edge-rtr-01,Internet edge router,Critical,Network,Network Team
+10.10.0.3,core-sw-01,Core switch,Critical,Network,Network Team
+10.10.0.4,dist-sw-02,Distribution switch (floor 2),High,Network,Network Team
+10.10.0.5,vpn-gw-01,Remote-access VPN gateway,Critical,Network,Network Team
+10.10.0.6,wlc-01,Wireless LAN controller,Medium,Network,Network Team
+10.10.1.10,dc01,Primary Active Directory domain controller,Critical,IT,Infrastructure
+10.10.1.11,dc02,Secondary domain controller,High,IT,Infrastructure
+10.10.1.20,dns01,Internal DNS resolver,High,IT,Infrastructure
+10.10.1.30,mail01,Exchange mail server,Critical,IT,Infrastructure
+10.10.1.40,web01,Public web server (DMZ),High,IT,Applications
+10.10.1.41,web02,Customer portal,High,IT,Applications
+10.10.1.50,db01,Production database (PostgreSQL),Critical,IT,Database Team
+10.10.1.51,db02,Reporting database,Medium,IT,Database Team
+10.10.1.60,app01,Core banking application server,Critical,IT,Applications
+10.10.1.61,app02,Integration and API server,High,IT,Applications
+10.10.1.70,file01,File server,Medium,IT,Infrastructure
+10.10.1.80,backup01,Backup server,Medium,IT,Infrastructure
+10.10.1.90,san01,SAN storage controller,High,IT,Infrastructure
+10.10.1.95,vcenter01,VMware vCenter server,High,IT,Infrastructure
+10.10.2.10,bms-ctrl-01,Building management system controller,High,OT,Facilities
+10.10.2.11,ups-ctrl-01,UPS controller,High,OT,Facilities
+10.10.2.12,crac-plc-01,Cooling unit (CRAC) PLC,High,OT,Facilities
+10.10.2.13,genset-ctrl-01,Standby generator controller,High,OT,Facilities
+10.10.3.10,cctv-nvr-01,CCTV network video recorder,Medium,IoT,Security
+10.10.3.11,cam-lobby-01,Lobby IP camera,Low,IoT,Security
+10.10.3.20,badge-door-01,Access-control door controller,Medium,IoT,Security
+10.10.3.30,printer-mfp-01,Multifunction printer (3rd floor),Low,IoT,IT Support
+10.10.4.10,jdoe-laptop,Finance analyst laptop,Low,BYOD,IT Support
+10.10.4.11,aowusu-laptop,Security engineer laptop,Low,BYOD,IT Support
+10.10.4.12,reception-wks,Reception workstation,Low,BYOD,IT Support

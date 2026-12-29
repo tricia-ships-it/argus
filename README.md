@@ -241,6 +241,28 @@ format with the scan output attached as evidence and the limitation noting what
 was not scanned. The engagement report includes a scan coverage summary of which
 stages ran for each target, which were skipped or blocked, and when.
 
+## The overview
+
+The dashboard is the home screen and a live read of where things stand. Four
+headline tiles show the open alerts, the critical ones right now, the events seen
+in the last 24 hours and the number of assets currently at risk, each with a small
+trend line and a change against the previous day. Every tile is a link straight to
+the page behind it.
+
+At the centre is the live threat view: a radar that places your assets on two
+rings by criticality, lights up and labels the ones under an open alert, and draws
+each incoming threat as it arrives, colour-coded by severity, with blocked ones
+stopping short at the perimeter. Quiet assets sit as small dim dots you can hover
+to name, and an All / Active toggle hides the quiet ones when you want to focus.
+Beside it, an event stream scrolls the most recent activity and a priority queue
+lists the worst open alerts with their technique tag, confidence and status.
+
+Below that the programme view continues: risk posture, remediation status, what
+needs attention first, and a summary of assets, threat intel, phishing and scans.
+Everything is read from the live database, there are no outside lookups, and the
+whole page works in both the dark and light themes. Motion eases off automatically
+for anyone who has reduced motion turned on.
+
 ## Collecting logs (the SIEM)
 
 Argus can act as a small SIEM: collect logs from your network, raise alerts from
@@ -280,6 +302,36 @@ sources and destinations, and where the open alerts sit.
 Everything here is receive-only. Argus reads and classifies logs. It never
 reaches back to a host, which keeps the SIEM inside the same assessment-only
 boundary as the rest of the tool.
+
+### How an alert reads
+
+Each alert is built to be understood at a glance. It carries a colour-coded
+severity, a plain-language title, a one-line description of what is happening and
+why it matters, the source (IP and hostname where known), the affected asset
+linked to the inventory, the first and last time it was seen with a count of
+related events, a MITRE ATT&CK technique tag where one applies (mapped locally,
+no live lookups), a confidence score, a status, and an owner. Repeat events from
+the same source and destination fold into one alert with a count, so the queue
+stays readable, and the queue is sorted worst-first: highest severity, then
+newest. You can filter by severity, status, asset, owner and date range.
+
+The detail view is organised in three steps:
+
+- **Detect**: the alert summary and the raw events that triggered it.
+- **Investigate**: what the source attempted, grouped by target, with the most
+  recent one flagged and a count of what succeeded versus failed, plus your
+  notes.
+- **Respond**: the response actions you record (block the source, rate-limit,
+  update a protection rule, reset credentials, isolate the asset, and so on),
+  each with who did it, when, and a short note. Argus only records these; it
+  never makes a network change itself.
+
+A timeline shows every status change, assignment and action. An alert moves
+through New, Investigating, Contained, Resolved and False positive. Resolving an
+alert requires a resolution note, and marking one a false positive requires a
+reason. In one click an alert becomes a finding, pre-filled in the five-part
+format with the alert's evidence attached, and an alert can be linked to an
+engagement.
 
 ## Sending phishing-awareness emails
 

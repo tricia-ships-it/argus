@@ -3,22 +3,25 @@
 {% block page_label %}Overview{% endblock %}
 {% block body %}
 
+{% set t = lo.tiles %}
+{% set status_class = {'New':'High','Investigating':'Medium','Contained':'Low','Resolved':'','False positive':''} %}
 <div class="page-head">
   <div>
     <h1>Overview</h1>
-    <p class="lede">The whole programme at a glance, risk posture, remediation, assets, threats and awareness. Updates live from the register.</p>
+    <p class="lede">The whole programme at a glance. Risk posture, live monitoring, assets and awareness, read straight from the register.</p>
   </div>
   <div class="head-actions">
+    <span class="lo-live" title="Events received in the last hour, per minute"><span class="lo-live-dot"></span> Receiving · {{ lo.rate }} ev/min</span>
     <a class="btn ghost" href="{{ url_for('shared_list') }}">Shared with me</a>
     <a class="btn" href="{{ url_for('dashboard_share') }}">Export snapshot</a>
   </div>
 </div>
 
 {% set f = m.findings %}
-{% if f.total == 0 and m.assets.total == 0 %}
+{% if not lo.has_data and f.total == 0 %}
 <div class="empty">
   <h3>Let's get Argus populated</h3>
-  <p>Import your asset register, run a scan, or import scan results, the overview fills in automatically as data arrives.</p>
+  <p>Import your asset register, run a scan, or import scan results. The overview fills in automatically as data arrives.</p>
   <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:12px">
     {% if can_import_or_scan %}<a class="btn primary" href="{{ url_for('scan_page') }}">Run a scan</a>
     <a class="btn" href="{{ url_for('inventory') }}">Import assets</a>
@@ -27,44 +30,119 @@
 </div>
 {% else %}
 
-<!-- KPI strip -->
-<div class="ov-kpis">
-  <a class="card ov-kpi" href="{{ url_for('index') }}">
-    <div class="ov-kpi-n count" data-count="{{ f.total }}">{{ f.total }}</div>
-    <div class="ov-kpi-l">Total findings</div>
+<!-- headline tiles -->
+<div class="lo-tiles reveal-stagger">
+  <a class="lo-tile accent lift" href="{{ url_for('siem_alerts') }}">
+    <div class="lo-top"><span class="lo-k">Open alerts</span>{% if t.open_delta %}<span class="lo-delta up">+{{ t.open_delta }} in 24h</span>{% endif %}</div>
+    <div class="lo-n count" data-count="{{ t.open }}">{{ t.open }}</div>
+    <div class="lo-meta">{{ t.open_sub }}</div>
+    <canvas class="lo-spark" data-series="open" data-tone="accent" width="200" height="64" aria-hidden="true"></canvas>
+    <span class="lo-go">View alerts</span>
   </a>
-  <a class="card ov-kpi crit" href="{{ url_for('index') }}?risk=Critical">
-    <div class="ov-kpi-n count" data-count="{{ f.critical + f.high }}">{{ f.critical + f.high }}</div>
-    <div class="ov-kpi-l">Critical + High (open risk)</div>
+  <a class="lo-tile crit lift" href="{{ url_for('siem_alerts') }}?severity=Critical">
+    <div class="lo-top"><span class="lo-k">Critical now</span></div>
+    <div class="lo-n count" data-count="{{ t.critical }}">{{ t.critical }}</div>
+    <div class="lo-meta">{{ t.critical_sub }}</div>
+    <canvas class="lo-spark" data-series="critical" data-tone="crit" width="200" height="64" aria-hidden="true"></canvas>
+    <span class="lo-go">View critical</span>
   </a>
-  <a class="card ov-kpi breach" href="{{ url_for('index') }}?breach=1">
-    <div class="ov-kpi-n count" data-count="{{ f.breached }}">{{ f.breached }}</div>
-    <div class="ov-kpi-l">SLA breached</div>
+  <a class="lo-tile high lift" href="{{ url_for('siem_events') }}">
+    <div class="lo-top"><span class="lo-k">Events · 24h</span>{% if t.events_delta is not none %}<span class="lo-delta {{ 'up' if t.events_delta >= 0 else 'down' }}">{{ '+' if t.events_delta >= 0 else '' }}{{ t.events_delta }}%</span>{% endif %}</div>
+    <div class="lo-n count" data-count="{{ t.events_24h }}">{{ t.events_24h }}</div>
+    <div class="lo-meta">{{ "{:,}".format(t.events_total) }} total ingested</div>
+    <canvas class="lo-spark" data-series="events" data-tone="high" width="200" height="64" aria-hidden="true"></canvas>
+    <span class="lo-go">View events</span>
   </a>
-  <a class="card ov-kpi" href="{{ url_for('siem_alerts') }}">
-    <div class="ov-kpi-n count" data-count="{{ m.siem.open }}">{{ m.siem.open }}</div>
-    <div class="ov-kpi-l">Open SIEM alerts{% if m.siem.urgent %} · {{ m.siem.urgent }} urgent{% endif %}</div>
+  <a class="lo-tile low lift" href="{{ url_for('assets') }}">
+    <div class="lo-top"><span class="lo-k">Assets at risk</span></div>
+    <div class="lo-n count" data-count="{{ t.at_risk }}">{{ t.at_risk }}</div>
+    <div class="lo-meta">of {{ t.assets_total }} monitored</div>
+    <canvas class="lo-spark" data-series="assets" data-tone="low" width="200" height="64" aria-hidden="true"></canvas>
+    <span class="lo-go">View hosts</span>
   </a>
-  <div class="card ov-kpi">
-    <div class="ov-kpi-n" style="color:var(--met)">{{ f.remediation_rate }}%</div>
-    <div class="ov-kpi-l">Remediation rate</div>
-    <div class="mini-meter"><span style="width:{{ f.remediation_rate }}%"></span></div>
+</div>
+
+<!-- live threat view + side rail -->
+<div class="lo-main">
+  <section class="card lo-hero reveal">
+    <div class="lo-hero-head">
+      <div>
+        <h3>Live threat view</h3>
+        <div class="card-sub">Incoming activity against your attack surface</div>
+      </div>
+      <div class="lo-seg" role="group" aria-label="Which assets to show">
+        <button type="button" class="on" data-filter="all">All</button>
+        <button type="button" data-filter="active">Active</button>
+      </div>
+    </div>
+    <div class="lo-radar-wrap">
+      <canvas id="loRadar" aria-label="Attack-surface radar: assets arranged by criticality with live threats arriving at the ones under alert"></canvas>
+      <p class="lo-radar-fallback muted">Radar needs a browser with canvas. Your open alerts and assets are listed below and on the alerts page.</p>
+    </div>
+    <div class="lo-legend">
+      <span><i class="sev-dot critical"></i>Critical</span>
+      <span><i class="sev-dot high"></i>High</span>
+      <span><i class="sev-dot medium"></i>Medium</span>
+      <span><i class="sev-dot low"></i>Blocked</span>
+      <span class="lo-level {{ lo.level_class }}"><i></i>Threat level · {{ lo.level }}</span>
+    </div>
+  </section>
+
+  <div class="lo-side">
+    <section class="card lo-stream-card reveal">
+      <h3>Event stream <span class="lo-tag-live">Live</span></h3>
+      {% if lo.events %}
+      <div class="lo-ticker"><ul{% if lo.events|length >= 6 %} class="rolling"{% endif %}>
+        {% for e in lo.events %}
+        <li><span class="sev-dot {{ e.sev|lower }}"></span><time>{{ e.time }}</time> <b>{{ e.host }}</b> <span>{{ e.msg|truncate(54) }}</span></li>
+        {% endfor %}
+        {% if lo.events|length >= 6 %}{% for e in lo.events %}
+        <li aria-hidden="true"><span class="sev-dot {{ e.sev|lower }}"></span><time>{{ e.time }}</time> <b>{{ e.host }}</b> <span>{{ e.msg|truncate(54) }}</span></li>
+        {% endfor %}{% endif %}
+      </ul></div>
+      {% else %}<p class="muted">No events ingested yet.</p>{% endif %}
+    </section>
+
+    <section class="card lo-prio-card reveal">
+      <h3>Priority alerts <span class="card-sub" style="margin:0">Worst first</span></h3>
+      {% if lo.priority %}
+      <div class="lo-prio">
+        {% for a in lo.priority %}
+        <a class="lo-arow {{ 'is-crit' if a.severity == 'Critical' }} lift" href="{{ url_for('siem_alert_detail', aid=a.id) }}">
+          <span class="lo-sev {{ a.severity }}"></span>
+          <div class="lo-arow-body">
+            <div class="lo-arow-title">{{ a.title|truncate(64) }}</div>
+            <div class="lo-arow-meta">
+              {% if a.mitre %}<span class="mtag">{{ a.mitre }}</span>{% endif %}
+              {% if a.confidence %}<span class="ctag">{{ a.confidence }}%</span>{% endif %}
+              {% if a.where %}<span class="lo-src">{{ a.where }}</span>{% endif %}
+              {% if a.count > 1 %}<span class="lo-src">×{{ a.count }}</span>{% endif %}
+            </div>
+          </div>
+          {% set sc = status_class.get(a.status, '') %}
+          {% if sc %}<span class="risk sm {{ sc }}">{{ a.status }}</span>{% else %}<span class="risk sm muted-chip">{{ a.status }}</span>{% endif %}
+        </a>
+        {% endfor %}
+      </div>
+      <a class="btn ghost sm" href="{{ url_for('siem_alerts') }}" style="margin-top:10px">All alerts</a>
+      {% else %}<p class="muted">No open alerts. Nice and quiet.</p>{% endif %}
+    </section>
   </div>
 </div>
 
-<!-- posture + attention -->
+<!-- programme posture -->
 <div class="dash-grid">
-  <div class="card col-4">
+  <div class="card col-4 reveal">
     <h3>Actual risk</h3>
     <div class="card-sub">Severity after asset criticality + exploit</div>
     <div id="c-risk"></div>
   </div>
-  <div class="card col-4">
+  <div class="card col-4 reveal">
     <h3>Remediation status</h3>
     <div class="card-sub">Where every finding stands now</div>
     <div id="c-status"></div>
   </div>
-  <div class="card col-4">
+  <div class="card col-4 reveal">
     <h3>Needs attention</h3>
     <div class="card-sub">Where to look first</div>
     <ul class="ov-attention">
@@ -78,7 +156,7 @@
 
 <!-- domain summary cards -->
 <div class="dash-grid">
-  <a class="card col-3 ov-sec" href="{{ url_for('inventory') }}">
+  <a class="card col-3 ov-sec lift" href="{{ url_for('inventory') }}">
     <h3>Assets</h3>
     <div class="ov-sec-big">{{ m.assets.total }}</div>
     <div class="ov-sec-rows">
@@ -86,7 +164,7 @@
       <span>{{ m.assets.never_assessed }} never assessed</span>
     </div>
   </a>
-  <a class="card col-3 ov-sec" href="{{ url_for('threatintel_view') }}">
+  <a class="card col-3 ov-sec lift" href="{{ url_for('threatintel_view') }}">
     <h3>Threat intel</h3>
     <div class="ov-sec-big">{{ m.threats.kev }}<span class="ov-sec-unit"> KEV</span></div>
     <div class="ov-sec-rows">
@@ -94,7 +172,7 @@
       <span>{{ m.threats.sources }} source{{ '' if m.threats.sources == 1 else 's' }}{% if m.threats.failing %} · <b style="color:var(--high)">{{ m.threats.failing }} failing</b>{% endif %}</span>
     </div>
   </a>
-  <a class="card col-3 ov-sec" href="{{ url_for('phishing_view') }}">
+  <a class="card col-3 ov-sec lift" href="{{ url_for('phishing_view') }}">
     <h3>Phishing</h3>
     <div class="ov-sec-big">{{ m.phishing.total }}</div>
     <div class="ov-sec-rows">
@@ -102,7 +180,7 @@
       <span>{% if m.phishing.last_name %}Latest: {{ m.phishing.last_name|truncate(26) }}{% else %}No campaigns yet{% endif %}</span>
     </div>
   </a>
-  <a class="card col-3 ov-sec" href="{{ url_for('scan_diff') }}">
+  <a class="card col-3 ov-sec lift" href="{{ url_for('scan_diff') }}">
     <h3>Scans</h3>
     <div class="ov-sec-big">{{ m.scans.scheduled }}<span class="ov-sec-unit"> scheduled</span></div>
     <div class="ov-sec-rows">
@@ -113,7 +191,7 @@
 </div>
 
 <!-- recent activity -->
-<div class="card">
+<div class="card reveal">
   <h3>Recent activity</h3>
   {% if m.activity %}
   <ul class="ov-activity">
@@ -131,7 +209,10 @@
   {% endif %}
 </div>
 
+<script id="lo-radar-data" type="application/json">{{ lo.radar|tojson }}</script>
+<script id="lo-spark-data" type="application/json">{{ lo.sparks|tojson }}</script>
 <script src="{{ url_for('static', filename='charts.js') }}"></script>
+<script src="{{ url_for('static', filename='liveops.js') }}"></script>
 <script>
 function loadPosture() {
   fetch("{{ url_for('dashboard_data') }}").then(r => r.json()).then(d => {
