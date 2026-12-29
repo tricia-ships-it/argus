@@ -75,6 +75,10 @@ jobs:
         working-directory: app
         run: python test_event_triage.py
 
+      - name: Run the automatic noise triage integration test
+        working-directory: app
+        run: python test_auto_triage.py
+
       - name: Run the alert presentation integration test
         working-directory: app
         run: python test_alerts.py
