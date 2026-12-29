@@ -71,6 +71,10 @@ jobs:
         working-directory: app
         run: python test_nav.py
 
+      - name: Run the event triage integration test
+        working-directory: app
+        run: python test_event_triage.py
+
       - name: Run the alert presentation integration test
         working-directory: app
         run: python test_alerts.py

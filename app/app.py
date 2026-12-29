@@ -623,6 +623,19 @@ def init_db():
                      ("escalated", "Investigating"), ("closed", "Resolved")):
         db.execute("UPDATE siem_alert SET status=? WHERE status=?", (new, old))
 
+    # Event triage: give every log event a state so events can be managed, not
+    # just listed. New (untouched), Reviewed (looked at, no action), Noise (not
+    # worth attention), Escalated (raised as an alert). auto marks a state that
+    # Argus set automatically, so it can be told apart and reversed.
+    _ensure_cols("siem_event", {
+        "triage": "triage TEXT DEFAULT 'New'",
+        "triage_reason": "triage_reason TEXT",
+        "triage_by": "triage_by TEXT",
+        "triage_at": "triage_at TEXT",
+        "auto": "auto INTEGER DEFAULT 0",
+    })
+    db.execute("UPDATE siem_event SET triage='New' WHERE triage IS NULL OR triage=''")
+
     # Owners become either a user-backed owner or a team with members.
     _ensure_cols("asset_owners", {
         "kind": "kind TEXT DEFAULT 'team'",
@@ -5924,34 +5937,111 @@ def siem_alert_to_finding(aid):
     return redirect(url_for("finding_edit", fid=fid))
 
 
-@app.route("/siem/events")
-@auth.login_required
-def siem_events():
-    db = get_db()
-    et = request.args.get("type", "")
-    sev = request.args.get("severity", "")
-    q = (request.args.get("q", "") or "").strip()
+EVENT_TRIAGE = ["New", "Reviewed", "Noise", "Escalated"]
+
+
+def _siem_events_filter(args):
+    """Build the WHERE clause and params shared by the events list and the bulk
+    triage action, so the two always agree on which events a filter covers."""
     where, params = [], []
+    et = args.get("type", "")
+    sev = args.get("severity", "")
+    tri = args.get("triage", "")
+    q = (args.get("q", "") or "").strip()
     if et in siem.EVENT_TYPES:
         where.append("event_type=?")
         params.append(et)
     if sev in siem.SEVERITIES:
         where.append("severity=?")
         params.append(sev)
+    if tri in EVENT_TRIAGE:
+        where.append("triage=?")
+        params.append(tri)
     if q:
         where.append("(message LIKE ? OR source_host LIKE ? OR source_ip LIKE ? "
                      "OR username LIKE ? OR dest LIKE ?)")
         params += [f"%{q}%"] * 5
+    return where, params
+
+
+def _event_set_triage(db, eid, state, reason, who, auto=0):
+    db.execute("UPDATE siem_event SET triage=?, triage_reason=?, triage_by=?, triage_at=?, auto=? "
+               "WHERE id=?", (state, reason, who, datetime.now().isoformat(timespec="seconds"),
+                              1 if auto else 0, eid))
+
+
+@app.route("/siem/events")
+@auth.login_required
+def siem_events():
+    db = get_db()
+    where, params = _siem_events_filter(request.args)
     sql = "SELECT * FROM siem_event"
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY id DESC LIMIT 300"
     events = [dict(r) for r in db.execute(sql, params)]
     total = db.execute("SELECT COUNT(*) FROM siem_event").fetchone()[0]
+    counts = {r[0]: r[1] for r in
+              db.execute("SELECT triage, COUNT(*) FROM siem_event GROUP BY triage")}
     return render_template(
-        "siem_events.html", events=events, total=total, et=et, sev=sev, q=q,
+        "siem_events.html", events=events, total=total,
+        et=request.args.get("type", ""), sev=request.args.get("severity", ""),
+        q=(request.args.get("q", "") or "").strip(), tri=request.args.get("triage", ""),
+        triage_states=EVENT_TRIAGE, triage_counts=counts,
         event_types=siem.EVENT_TYPES, severities=siem.SEVERITIES,
         can_manage=auth.can_import_or_scan(auth.current_user(db)))
+
+
+@app.route("/siem/event/<int:eid>/triage", methods=["POST"])
+@auth.role_required("admin", "editor")
+def siem_event_triage(eid):
+    db = get_db()
+    me = auth.current_user(db)
+    ev = db.execute("SELECT * FROM siem_event WHERE id=?", (eid,)).fetchone()
+    if not ev:
+        abort(404)
+    state = request.form.get("state", "").strip()
+    note = request.form.get("note", "").strip()
+    if state not in EVENT_TRIAGE:
+        flash("Unknown triage action.")
+        return redirect(request.referrer or url_for("siem_events"))
+    who = f"user:{me['id']}"
+    if state == "Escalated":
+        _siem_raise_alert(db, "manual_flag", ev["message"] or "Flagged event",
+                          ev["severity"] or "Medium", ev["source_host"], ev["dest"], eid,
+                          source_ip=ev["source_ip"] or "")
+        _event_set_triage(db, eid, "Escalated", note or "Flagged as an alert by an analyst", who)
+    elif state == "New":
+        _event_set_triage(db, eid, "New", "", who)
+    else:
+        _event_set_triage(db, eid, state, note or f"Marked {state} by an analyst", who)
+    db.commit()
+    auth.log_activity(db, me["id"], None, "siem", f"event {eid} marked {state}")
+    return redirect(request.referrer or url_for("siem_events"))
+
+
+@app.route("/siem/events/triage-bulk", methods=["POST"])
+@auth.role_required("admin", "editor")
+def siem_events_triage_bulk():
+    db = get_db()
+    me = auth.current_user(db)
+    state = request.form.get("state", "").strip()
+    if state not in ("Reviewed", "Noise", "New"):
+        flash("Pick a triage action to apply.")
+        return redirect(url_for("siem_events"))
+    where, params = _siem_events_filter(request.form)
+    where.append("triage != 'Escalated'")  # never silently undo an escalation
+    sql = "SELECT id FROM siem_event WHERE " + " AND ".join(where)
+    ids = [r[0] for r in db.execute(sql, params)]
+    who = f"user:{me['id']}"
+    reason = "" if state == "New" else f"Bulk marked {state} by an analyst"
+    for eid in ids:
+        _event_set_triage(db, eid, state, reason, who)
+    db.commit()
+    auth.log_activity(db, me["id"], None, "siem", f"bulk marked {len(ids)} events {state}")
+    flash(f"{len(ids)} event(s) marked {state}.")
+    keep = {k: request.form.get(k, "") for k in ("q", "type", "severity", "triage")}
+    return redirect(url_for("siem_events", **{k: v for k, v in keep.items() if v}))
 
 
 @app.route("/siem/import", methods=["POST"])
