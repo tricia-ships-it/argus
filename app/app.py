@@ -5858,10 +5858,16 @@ def siem_import():
     if not events:
         flash("No events found in that file.")
         return redirect(url_for("siem_events"))
-    n_ev, n_al = _siem_store_events(db, events, approved)
+    before = db.execute("SELECT COUNT(*) FROM siem_alert").fetchone()[0]
+    n_ev, _ = _siem_store_events(db, events, approved)
+    # Correlate the batch we just imported right away, so windowed rules such as
+    # a burst of failed logins raise their alert now instead of on the next
+    # background tick. This matches how live ingestion gets correlated.
+    _siem_tick()
+    raised = max(0, db.execute("SELECT COUNT(*) FROM siem_alert").fetchone()[0] - before)
     auth.log_activity(db, me["id"], None, "siem",
                       f"imported {n_ev} events from {f.filename}")
-    flash(f"Imported {n_ev} event(s). {n_al} alert(s) raised.")
+    flash(f"Imported {n_ev} event(s). {raised} alert(s) raised.")
     return redirect(url_for("siem_events"))
 
 

@@ -1,0 +1,43 @@
+host,source_ip,username,dest,action,severity,event_type,message
+dc01,203.0.113.66,administrator,,failure,Medium,auth_failure,Failed password for administrator from 203.0.113.66 port 51994 ssh2
+dc01,203.0.113.66,administrator,,failure,Medium,auth_failure,Failed password for administrator from 203.0.113.66 port 52001 ssh2
+dc01,203.0.113.66,administrator,,failure,Medium,auth_failure,Failed password for administrator from 203.0.113.66 port 52014 ssh2
+dc01,203.0.113.66,administrator,,failure,Medium,auth_failure,Failed password for administrator from 203.0.113.66 port 52027 ssh2
+dc01,203.0.113.66,administrator,,failure,Medium,auth_failure,Failed password for administrator from 203.0.113.66 port 52039 ssh2
+dc01,203.0.113.66,administrator,,failure,Medium,auth_failure,Failed password for administrator from 203.0.113.66 port 52050 ssh2
+dc01,203.0.113.66,administrator,,failure,Medium,auth_failure,Failed password for administrator from 203.0.113.66 port 52066 ssh2
+dc01,203.0.113.66,administrator,,success,High,auth_success,Accepted password for administrator from 203.0.113.66 port 52071 ssh2
+vpn-gw-01,198.51.100.23,jdoe,,failure,Medium,auth_failure,VPN login failed for user jdoe from 198.51.100.23 (bad credentials)
+vpn-gw-01,198.51.100.23,jdoe,,failure,Medium,auth_failure,VPN login failed for user jdoe from 198.51.100.23 (bad credentials)
+vpn-gw-01,198.51.100.23,jdoe,,failure,Medium,auth_failure,VPN login failed for user jdoe from 198.51.100.23 (bad credentials)
+vpn-gw-01,198.51.100.23,jdoe,,failure,Medium,auth_failure,VPN login failed for user jdoe from 198.51.100.23 (bad credentials)
+vpn-gw-01,198.51.100.23,jdoe,,failure,Medium,auth_failure,VPN login failed for user jdoe from 198.51.100.23 (bad credentials)
+vpn-gw-01,198.51.100.23,jdoe,,failure,Medium,auth_failure,VPN login failed for user jdoe from 198.51.100.23 (bad credentials)
+edge-fw-01,203.0.113.66,,10.10.1.40,blocked,Critical,generic,Signature match: CVE-2024-3400 GlobalProtect exploit attempt from 203.0.113.66
+app01,,,,detected,Critical,malware,Malware detected: Emotet trojan dropper quarantined in C:\Users\svc_app\AppData\Temp
+san01,,,,stopped,High,service_stop,Log source san01 stopped reporting to the collector
+web01,203.0.113.90,,/portal/login,alert,High,generic,Possible SQL injection on /portal/login parameter username value admin or 1=1
+mail01,198.51.100.77,,,alert,High,generic,Mass mailbox download detected for user finance-shared over 3 minutes
+app02,10.10.1.61,svc_integration,8.8.8.8,allowed,Low,connection,Outbound connection to 8.8.8.8:443 from integration service
+dc01,10.10.4.11,aowusu,,success,Info,auth_success,Accepted password for aowusu from 10.10.4.11 port 49882 ssh2
+web01,10.10.4.10,jdoe,/portal/dashboard,allowed,Info,connection,GET /portal/dashboard 200 for user jdoe
+dns01,10.10.1.60,,update.windows.com,allowed,Info,dns,DNS query update.windows.com resolved for app01
+dns01,10.10.1.40,,cdn.jsdelivr.net,allowed,Info,dns,DNS query cdn.jsdelivr.net resolved for web01
+file01,10.10.4.12,reception,,success,Info,auth_success,User reception mapped share \\file01\shared
+core-sw-01,10.10.0.2,,,info,Info,generic,Interface GigabitEthernet0/3 changed state to up
+db01,10.10.1.60,svc_app,,success,Info,auth_success,Application account svc_app connected to production database
+dc02,203.0.113.66,guest,,failure,Medium,auth_failure,Failed password for guest from 203.0.113.66 port 41122 ssh2
+web02,198.51.100.5,,/api/v1/orders,alert,Medium,generic,Unusual number of 404 responses from 198.51.100.5 possible content scan
+printer-mfp-01,10.10.4.10,,,info,Low,generic,Firmware update check completed on printer-mfp-01
+backup01,,,,success,Info,generic,Nightly backup job completed for 42 of 42 volumes
+vcenter01,10.10.4.11,aowusu,,success,Info,auth_success,vCenter login succeeded for aowusu from 10.10.4.11
+dc01,203.0.113.140,admin,,failure,Medium,auth_failure,Failed password for admin from 203.0.113.140 port 60112 ssh2
+dc01,203.0.113.140,admin,,failure,Medium,auth_failure,Failed password for admin from 203.0.113.140 port 60119 ssh2
+app01,10.10.1.60,svc_app,,success,Info,auth_success,Scheduled task AppHealthCheck ran successfully
+web01,45.141.84.12,,/wp-login.php,blocked,Medium,generic,Blocked request to /wp-login.php from 45.141.84.12 (no such app)
+mail01,10.10.4.10,jdoe,,success,Info,auth_success,Mailbox login succeeded for jdoe from 10.10.4.10
+bms-ctrl-01,10.10.2.10,,,info,Info,generic,Cooling setpoint within normal range on bms-ctrl-01
+cctv-nvr-01,10.10.3.10,,,info,Info,generic,Camera cam-lobby-01 heartbeat received
+app02,10.10.1.61,svc_integration,evil-pay.example,blocked,High,connection,Outbound connection to evil-pay.example blocked by egress filter
+dc01,10.10.1.11,SYSTEM,,info,Info,generic,Active Directory replication completed with dc02
+web01,203.0.113.90,,/portal/search,alert,Medium,generic,Possible cross-site scripting payload in search parameter
