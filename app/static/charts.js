@@ -22,8 +22,8 @@
     return cssVar(m[label] || "--accent") || "#4c9aff";
   }
 
-  const PALETTE = ["--accent", "--low", "--med", "--high", "--crit", "--info"];
-  function paletteColor(i) { return cssVar(PALETTE[i % PALETTE.length]); }
+  const PALETTE = ["--c1", "--c2", "--c3", "--c4", "--c5", "--c6", "--c7", "--c8"];
+  function paletteColor(i) { return cssVar(PALETTE[i % PALETTE.length]) || cssVar("--accent"); }
 
   // Make an element behave like a link: pointer, keyboard focus, and navigation
   // on click or Enter. Used when a chart segment or row carries a href so the
@@ -67,6 +67,7 @@
       if (d.value <= 0) return;
       const frac = d.value / total;
       const seg = document.createElementNS(svgNS, "circle");
+      seg.setAttribute("class", "donut-seg");
       seg.setAttribute("cx", cx); seg.setAttribute("cy", cy); seg.setAttribute("r", r);
       seg.setAttribute("fill", "none");
       seg.setAttribute("stroke", d.color || colorFor(d.label));

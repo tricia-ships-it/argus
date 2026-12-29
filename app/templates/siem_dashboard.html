@@ -66,7 +66,7 @@
       {% for t in m.by_type %}
       <a class="drill-row" href="{{ url_for('siem_events') }}?type={{ t.event_type|urlencode }}" title="View these events">
         <div style="display:flex;justify-content:space-between;font-size:13px"><span>{{ t.event_type.replace('_',' ') }}</span><span class="mono">{{ t.n }}</span></div>
-        <div style="background:var(--line,#2a2f3a);border-radius:4px;height:8px;margin-top:3px"><div style="background:var(--accent,#4f8cff);height:8px;border-radius:4px;width:{{ (t.n / m.by_type[0].n * 100)|round(1) }}%"></div></div>
+        <div style="background:var(--line,#2a2f3a);border-radius:4px;height:8px;margin-top:3px"><div style="background:var(--c{{ loop.index0 % 8 + 1 }});height:8px;border-radius:4px;width:{{ (t.n / m.by_type[0].n * 100)|round(1) }}%"></div></div>
       </a>
       {% endfor %}
     </div>
@@ -77,7 +77,7 @@
       {% for s in m.top_src %}
       <a class="drill-row" href="{{ url_for('siem_events') }}?q={{ s.source_host|urlencode }}" title="View events from this source">
         <div style="display:flex;justify-content:space-between;font-size:13px"><span class="mono">{{ s.source_host }}</span><span class="mono">{{ s.n }}</span></div>
-        <div style="background:var(--line,#2a2f3a);border-radius:4px;height:8px;margin-top:3px"><div style="background:var(--accent,#4f8cff);height:8px;border-radius:4px;width:{{ (s.n / m.top_src[0].n * 100)|round(1) }}%"></div></div>
+        <div style="background:var(--line,#2a2f3a);border-radius:4px;height:8px;margin-top:3px"><div style="background:var(--c{{ loop.index0 % 8 + 1 }});height:8px;border-radius:4px;width:{{ (s.n / m.top_src[0].n * 100)|round(1) }}%"></div></div>
       </a>
       {% endfor %}
     </div>
@@ -88,7 +88,7 @@
       {% for d in m.top_dst %}
       <a class="drill-row" href="{{ url_for('siem_events') }}?q={{ d.dest|urlencode }}" title="View events to this destination">
         <div style="display:flex;justify-content:space-between;font-size:13px"><span class="mono">{{ d.dest }}</span><span class="mono">{{ d.n }}</span></div>
-        <div style="background:var(--line,#2a2f3a);border-radius:4px;height:8px;margin-top:3px"><div style="background:var(--accent,#4f8cff);height:8px;border-radius:4px;width:{{ (d.n / m.top_dst[0].n * 100)|round(1) }}%"></div></div>
+        <div style="background:var(--line,#2a2f3a);border-radius:4px;height:8px;margin-top:3px"><div style="background:var(--c{{ loop.index0 % 8 + 1 }});height:8px;border-radius:4px;width:{{ (d.n / m.top_dst[0].n * 100)|round(1) }}%"></div></div>
       </a>
       {% endfor %}
     </div>

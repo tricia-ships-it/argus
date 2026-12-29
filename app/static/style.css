@@ -32,6 +32,13 @@
 
   --met:   #51cf66;
   --breach:#ff4d5e;
+
+  /* categorical chart palette: a harmonious, colourful set for series that are
+     not severity-coded (event types, owners, sources). Distinct in hue, even in
+     weight, readable on dark and light. */
+  --c1:#4f9dff; --c2:#2ee6c5; --c3:#a78bfa; --c4:#f472b6;
+  --c5:#ffc53d; --c6:#fb923c; --c7:#38bdf8; --c8:#34d399;
+
   --radius: 9px;
   --radius-lg: 13px;
   --shadow: 0 2px 8px rgba(0,0,0,.42);
@@ -68,6 +75,8 @@
   --accent-dim:#1d4ed8;
   --accent-strong:#3b82f6;
   --accent-2:  #0ea5a0;
+  --c1:#2563eb; --c2:#0ea5a0; --c3:#7c3aed; --c4:#db2777;
+  --c5:#d97706; --c6:#ea580c; --c7:#0284c7; --c8:#059669;
   --glow:      rgba(37,99,235,.30);
   --card-top:  inset 0 1px 0 rgba(255,255,255,.7);
   --btn-grad:  linear-gradient(180deg, var(--accent-strong), var(--accent-dim));
@@ -1691,3 +1700,42 @@ tr:hover .tri-actions, .tri-cell:focus-within .tri-actions { opacity: 1; }
 .ann-reasons { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .ann-chip { font-size: 11px; font-family: var(--mono); color: var(--ink-dim);
   background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
+
+/* ===========================================================================
+   Aesthetics pass: evolve the dark look. Richer data-viz, livelier cards and
+   tables, finer details. Built on the existing tokens, so both themes follow.
+   =========================================================================== */
+
+/* Donut: dim the ring on hover and lift the hovered slice, for a sense of depth. */
+.donut-seg { transition: opacity .2s var(--ease), filter .2s var(--ease); }
+.donut-wrap svg:hover .donut-seg { opacity: .45; }
+.donut-wrap svg .donut-seg:hover { opacity: 1; filter: brightness(1.15) saturate(1.1); }
+.legend .sw { border-radius: 4px; box-shadow: 0 0 0 1px rgba(0,0,0,.25) inset; }
+
+/* KPI and summary cards: a gentle lift and a brighter accent on hover. */
+.ov-kpi { transition: transform var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease); }
+a.ov-kpi:hover { transform: translateY(-3px); box-shadow: var(--elev-2); border-left-color: var(--accent); }
+.ov-kpi-n { letter-spacing: -.5px; }
+a.card { transition: transform var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease); }
+a.card:hover { transform: translateY(-3px); box-shadow: var(--elev-2); border-color: var(--accent-dim); text-decoration: none; }
+
+/* Tables: a whisper of zebra so long grids are easier to track, hover still wins. */
+table.grid tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--panel-2) 26%, transparent); }
+table.grid tbody tr:hover td { background: var(--panel-3); }
+
+/* Empty states: a soft accent glow so a blank page still feels designed. */
+.empty { background: radial-gradient(460px 240px at 50% -10%, color-mix(in srgb, var(--accent) 7%, transparent), transparent);
+  border-radius: var(--radius-lg); }
+
+/* Section headings: a small accent tick that ties the pages together. */
+.card > h3:first-child { position: relative; }
+
+/* Scrollbars: slim and on-theme instead of the browser default. */
+* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 7px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--ink-faint); background-clip: content-box; }
+
+/* Lede text a touch softer and more readable. */
+.lede { max-width: 820px; }
