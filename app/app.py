@@ -5642,6 +5642,7 @@ def _siem_tick():
                               source_ip=r["source_ip"] or "")
         _siem_custom_windowed(db, _siem_custom_rules(db))   # user-defined correlation
         db.commit()
+        _siem_auto_triage(db)   # mark routine events as noise (reversible)
         days = _safe_port(get_setting(db, "siem_retention_days", "30"), default=30)
         if days > 0:
             cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
@@ -5970,6 +5971,26 @@ def _event_set_triage(db, eid, state, reason, who, auto=0):
                               1 if auto else 0, eid))
 
 
+def _siem_auto_triage(db):
+    """Mark plainly routine, low-severity events as noise so the analyst sees a
+    shorter list. Only touches events still New, never High or Critical, and
+    never an event that raised an alert. Every mark is reversible and records the
+    rule and reason. Returns how many it marked."""
+    rows = db.execute(
+        "SELECT * FROM siem_event WHERE triage='New' "
+        "AND severity NOT IN ('High','Critical') "
+        "AND id NOT IN (SELECT event_id FROM siem_alert_event)").fetchall()
+    n = 0
+    for ev in rows:
+        hit = siem.noise_rule(dict(ev))
+        if hit:
+            _event_set_triage(db, ev["id"], "Noise", f"Auto: {hit[1]}", f"auto:{hit[0]}", auto=1)
+            n += 1
+    if n:
+        db.commit()
+    return n
+
+
 @app.route("/siem/events")
 @auth.login_required
 def siem_events():
@@ -5983,11 +6004,17 @@ def siem_events():
     total = db.execute("SELECT COUNT(*) FROM siem_event").fetchone()[0]
     counts = {r[0]: r[1] for r in
               db.execute("SELECT triage, COUNT(*) FROM siem_event GROUP BY triage")}
+    auto_noise = db.execute(
+        "SELECT COUNT(*) FROM siem_event WHERE auto=1 AND triage='Noise'").fetchone()[0]
+    auto_reasons = db.execute(
+        "SELECT triage_reason, COUNT(*) n FROM siem_event WHERE auto=1 AND triage='Noise' "
+        "GROUP BY triage_reason ORDER BY n DESC").fetchall()
     return render_template(
         "siem_events.html", events=events, total=total,
         et=request.args.get("type", ""), sev=request.args.get("severity", ""),
         q=(request.args.get("q", "") or "").strip(), tri=request.args.get("triage", ""),
         triage_states=EVENT_TRIAGE, triage_counts=counts,
+        auto_noise_count=auto_noise, auto_reasons=auto_reasons,
         event_types=siem.EVENT_TYPES, severities=siem.SEVERITIES,
         can_manage=auth.can_import_or_scan(auth.current_user(db)))
 
@@ -6068,15 +6095,21 @@ def siem_import():
         flash("No events found in that file.")
         return redirect(url_for("siem_events"))
     before = db.execute("SELECT COUNT(*) FROM siem_alert").fetchone()[0]
+    before_noise = db.execute("SELECT COUNT(*) FROM siem_event WHERE auto=1").fetchone()[0]
     n_ev, _ = _siem_store_events(db, events, approved)
     # Correlate the batch we just imported right away, so windowed rules such as
     # a burst of failed logins raise their alert now instead of on the next
-    # background tick. This matches how live ingestion gets correlated.
+    # background tick, and routine events get auto-marked as noise straight away.
+    # This matches how live ingestion gets correlated.
     _siem_tick()
     raised = max(0, db.execute("SELECT COUNT(*) FROM siem_alert").fetchone()[0] - before)
+    noise_n = max(0, db.execute("SELECT COUNT(*) FROM siem_event WHERE auto=1").fetchone()[0] - before_noise)
     auth.log_activity(db, me["id"], None, "siem",
                       f"imported {n_ev} events from {f.filename}")
-    flash(f"Imported {n_ev} event(s). {raised} alert(s) raised.")
+    msg = f"Imported {n_ev} event(s). {raised} alert(s) raised."
+    if noise_n:
+        msg += f" {noise_n} routine event(s) auto-marked as noise (reversible)."
+    flash(msg)
     return redirect(url_for("siem_events"))
 
 

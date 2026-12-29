@@ -517,9 +517,66 @@ def rule_confidence(rule, default=50):
 
 
 # ---------------------------------------------------------------------------
+# Noise classification for automatic triage.
+#
+# These rules decide which events are routine enough that Argus can mark them as
+# noise for the analyst, to cut the pile of events down to what matters. They are
+# deliberately conservative: each only matches plainly benign, low-severity
+# activity. The caller never applies them to a High or Critical event, nor to an
+# event that raised an alert, and every automatic mark is reversible. So the
+# worst case of a false match is a routine event sitting under Noise instead of
+# New, which the analyst can reset in one click.
+# ---------------------------------------------------------------------------
+NOISE_RULES = [
+    {"id": "routine_dns", "label": "Routine DNS resolution",
+     "types": ("dns",), "pattern": None},
+    {"id": "routine_auth_success", "label": "Routine successful login",
+     "types": ("auth_success",), "pattern": None},
+    {"id": "heartbeat", "label": "Routine heartbeat or health check",
+     "types": (), "pattern": re.compile(
+         r"\b(heartbeat|health[\s-]?check|keep[\s-]?alive|firmware update check|"
+         r"is alive|poll(?:ed)? ok|status ok)\b", re.I)},
+    {"id": "device_status", "label": "Routine device or interface status",
+     "types": (), "pattern": re.compile(
+         r"(changed state to (?:up|down)|link (?:up|down)|interface \S+ (?:up|down)|"
+         r"replication completed|backup .*complete|setpoint within normal)", re.I)},
+]
+_NOISE_SEVERITIES = {"info", "information", "low", ""}
+
+
+def noise_rule(event):
+    """Return (id, label) of the first noise rule that matches this event, or
+    None. Only low-severity events are ever considered; the caller also enforces
+    this, but it is checked here too so the rule set is safe on its own."""
+    sev = (event.get("severity") or "").strip().lower()
+    if sev not in _NOISE_SEVERITIES:
+        return None
+    etype = (event.get("event_type") or "").strip().lower()
+    message = event.get("message") or ""
+    for rule in NOISE_RULES:
+        if rule["types"] and etype in rule["types"]:
+            return (rule["id"], rule["label"])
+        if rule["pattern"] and rule["pattern"].search(message):
+            return (rule["id"], rule["label"])
+    return None
+
+
+# ---------------------------------------------------------------------------
 # self-test
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
+    # noise classification: benign low-severity events match, anything serious does not
+    assert noise_rule({"event_type": "dns", "severity": "Info", "message": "query x"})[0] == "routine_dns"
+    assert noise_rule({"event_type": "auth_success", "severity": "Info", "message": "ok"})[0] == "routine_auth_success"
+    assert noise_rule({"event_type": "generic", "severity": "Info",
+                       "message": "Camera cam-lobby-01 heartbeat received"})[0] == "heartbeat"
+    assert noise_rule({"event_type": "generic", "severity": "Info",
+                       "message": "Interface Gi0/3 changed state to up"})[0] == "device_status"
+    # a successful login that is High (a burst success) is never noise
+    assert noise_rule({"event_type": "auth_success", "severity": "High", "message": "Accepted"}) is None
+    # a medium or higher event is never noise
+    assert noise_rule({"event_type": "dns", "severity": "Medium", "message": "query"}) is None
+    assert noise_rule({"event_type": "generic", "severity": "Info", "message": "SQL injection attempt"}) is None
     # syslog RFC3164
     e = normalise("<34>Oct 11 22:14:15 mymachine sshd[1234]: Failed password for invalid user admin from 10.0.0.9 port 4242")
     assert e["source_host"] == "mymachine", e

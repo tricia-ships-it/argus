@@ -1681,3 +1681,13 @@ tr:hover .tri-actions, .tri-cell:focus-within .tri-actions { opacity: 1; }
 .tri-b:hover { color: var(--ink); border-color: var(--accent-dim); background: var(--panel-3); }
 .tri-b.flag:hover { color: var(--high); border-color: var(--high); }
 .tri-b.ghost { background: transparent; }
+
+/* Automatic noise triage: the reviewable summary on the events page. */
+.auto-noise-note { display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  flex-wrap: wrap; margin: 12px 0 0; padding: 11px 14px; border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel-2)); border: 1px solid var(--accent-dim); }
+.auto-noise-note .ann-main { font-size: 13px; color: var(--ink-dim); }
+.auto-noise-note b { color: var(--ink); }
+.ann-reasons { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.ann-chip { font-size: 11px; font-family: var(--mono); color: var(--ink-dim);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }

@@ -41,6 +41,19 @@
   {% endfor %}
 </div>
 
+{% if auto_noise_count and tri != 'Noise' %}
+<div class="auto-noise-note">
+  <div class="ann-main">
+    <b>Argus auto-marked {{ auto_noise_count }} routine event{{ '' if auto_noise_count == 1 else 's' }} as noise</b>
+    to shorten your list. Each one is reversible.
+    <div class="ann-reasons">
+      {% for r in auto_reasons %}<span class="ann-chip">{{ r.n }}× {{ (r.triage_reason or '')|replace('Auto: ','') }}</span>{% endfor %}
+    </div>
+  </div>
+  <a class="btn ghost sm" href="{{ url_for('siem_events') }}?triage=Noise">Review them</a>
+</div>
+{% endif %}
+
 <form class="toolbar" method="get" action="{{ url_for('siem_events') }}" style="margin:14px 0">
   <input type="text" name="q" value="{{ q }}" placeholder="Search message, host, IP, user or destination" style="flex:1;min-width:180px">
   <select name="type">
