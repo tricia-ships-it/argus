@@ -1607,3 +1607,40 @@ tr.sev-row.High td:first-child { box-shadow: inset 3px 0 0 var(--high); }
 .comp-findings li a:hover { background: var(--panel-2); }
 .comp-findings .cf-title { flex: 1; font-size: 13px; }
 .comp-findings .cf-status { font-size: 11px; white-space: nowrap; }
+
+/* ===========================================================================
+   Navigation and understanding: back button, sidebar tab tooltips, explainer.
+   =========================================================================== */
+.back-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--panel-2);
+  border: 1px solid var(--line); color: var(--ink-dim); border-radius: 9px; padding: 7px 11px 7px 9px;
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; margin-right: 4px;
+  transition: color var(--dur-1,.15s) var(--ease,ease), background var(--dur-1,.15s) var(--ease,ease), border-color var(--dur-1,.15s) var(--ease,ease); }
+.back-btn:hover { color: var(--ink); border-color: var(--accent-dim); background: var(--panel-3); }
+.back-btn svg { width: 17px; height: 17px; }
+@media (max-width: 620px) { .back-btn span { display: none; } }
+
+.nav-tip { position: fixed; z-index: 220; transform: translateY(-50%); max-width: 248px;
+  background: var(--panel-3, var(--panel-2)); border: 1px solid var(--line); color: var(--ink);
+  border-radius: 10px; padding: 8px 11px; box-shadow: var(--elev-2, 0 14px 34px -14px #000);
+  font-size: 12px; line-height: 1.4; pointer-events: none; }
+.nav-tip[hidden] { display: none; }
+.nav-tip b { display: block; font-size: 12.5px; margin-bottom: 2px; color: var(--ink); }
+.nav-tip span { color: var(--ink-dim); }
+.nav-tip::before { content: ""; position: absolute; left: -5px; top: 50%;
+  transform: translateY(-50%) rotate(45deg); width: 9px; height: 9px; background: inherit;
+  border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+
+.explainer { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg, 12px);
+  margin: 14px 0; overflow: hidden; }
+.explainer > summary { list-style: none; cursor: pointer; padding: 12px 16px; font-weight: 600;
+  font-size: 14px; display: flex; align-items: center; gap: 10px; color: var(--ink);
+  transition: background var(--dur-1,.15s) var(--ease,ease); }
+.explainer > summary::-webkit-details-marker { display: none; }
+.explainer > summary:hover { background: var(--panel-2); }
+.explainer-icon { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; flex: 0 0 20px; }
+.explainer-body { padding: 2px 16px 16px; color: var(--ink-dim); font-size: 13.5px; line-height: 1.6; max-width: 780px; }
+.explainer-body p { margin: 8px 0; }
+.explainer-body b { color: var(--ink); }
+.explainer-body ol { margin: 8px 0; padding-left: 20px; }
+.explainer-body li { margin: 6px 0; }

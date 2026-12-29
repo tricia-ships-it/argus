@@ -15,6 +15,20 @@
   </div>
 </div>
 
+<details class="explainer">
+  <summary><span class="explainer-icon">?</span> New here? How the SIEM works</summary>
+  <div class="explainer-body">
+    <p>A <b>SIEM</b> (Security Information and Event Management) is the part of Argus that watches your logs. Your systems are always writing records of what happens on them: logins, connections, blocked traffic, services starting and stopping. Argus gathers those records into one place and keeps an eye on them for you.</p>
+    <p>It works in three steps:</p>
+    <ol>
+      <li><b>Collect.</b> Logs arrive from your devices and are stored as <b>events</b>. One event is one thing that happened, like a single failed login.</li>
+      <li><b>Detect.</b> Argus runs a set of rules over every event as it arrives. When something matches, such as a burst of failed logins or traffic to a known-bad destination, it raises an <b>alert</b> and folds repeats of the same thing into one, with a count.</li>
+      <li><b>Respond.</b> You work each alert through three stages on its page: <b>Detect</b> (what was seen), <b>Investigate</b> (what it means) and <b>Respond</b> (what you did about it). Argus records your decisions. It never touches your systems itself, so nothing here can change or break your network.</li>
+    </ol>
+    <p>So on this page, <b>events</b> are the raw records and <b>alerts</b> are the ones worth your attention. Click any number or bar to see the data behind it.</p>
+  </div>
+</details>
+
 <div class="ov-kpis">
   <a class="card ov-kpi" href="{{ url_for('siem_events') }}">
     <div class="ov-kpi-n">{{ m.total }}</div><div class="ov-kpi-l">Events stored</div>

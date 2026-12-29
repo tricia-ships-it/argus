@@ -189,6 +189,35 @@ def _security_headers(resp):
 def _inject_csrf():
     return {"csrf_token": csrf_token}
 
+
+# Short descriptions shown when hovering a sidebar tab, so anyone can tell what
+# each section is for without clicking into it.
+NAV_TIPS = {
+    "Dashboard": "Your live operations overview: posture, alerts and activity at a glance.",
+    "Findings": "Every vulnerability found, with its risk, status and fix.",
+    "Engagements": "Your tests and their Rules of Engagement, scope and findings.",
+    "Assigned to me": "The findings and work assigned to you.",
+    "Asset register": "Your inventory of systems, classified and tracked.",
+    "Hosts at risk": "The assets carrying the most open or severe findings.",
+    "Compliance": "How your findings map to the control frameworks you follow.",
+    "Remediation": "Track fixes: what is due, overdue and done.",
+    "Compare scans": "What changed between two scans: new, fixed and recurring.",
+    "Threats": "Known-exploited vulnerabilities and advisories relevant to you.",
+    "Phishing": "Plan and track phishing-awareness campaigns.",
+    "SIEM overview": "What your security logs look like at a glance.",
+    "SIEM alerts": "Alerts raised from your logs, worst first, with triage.",
+    "Events": "The raw security log events Argus has collected.",
+    "Detection rules": "The rules that turn events into alerts.",
+    "Import results": "Load scan results from Nessus, Nmap and other tools.",
+    "Scheduled scans": "Scans set to run automatically on a schedule.",
+    "Asset owners": "The people responsible for each asset.",
+    "Shared dashboards": "Read-only dashboards you can share outside Argus.",
+    "Activity log": "A record of who did what in Argus.",
+    "Users": "Manage accounts, roles and access.",
+    "Settings": "Configure Argus: frameworks, log sources and more.",
+}
+app.jinja_env.globals["NAV_TIPS"] = NAV_TIPS
+
 # ---------------------------------------------------------------------------
 # Database
 # ---------------------------------------------------------------------------
