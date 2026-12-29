@@ -22,7 +22,8 @@
 </head>
 <body>
 {% macro slink(href, label, active) %}
-<a class="side-link {{ 'active' if active }}" href="{{ href }}" title="{{ label }}">
+{% set _tip = (NAV_TIPS.get(label, '') if NAV_TIPS is defined else '') %}
+<a class="side-link {{ 'active' if active }}" href="{{ href }}" title="{{ label }}{% if _tip %}: {{ _tip }}{% endif %}"{% if _tip %} data-tip="{{ _tip }}"{% endif %}>
   <span class="side-ic">{{ caller() }}</span><span class="side-label">{{ label }}</span>
 </a>
 {% endmacro %}
@@ -108,6 +109,10 @@
       <header class="topbar">
         <button type="button" class="side-toggle" id="sideToggle" aria-label="Open menu">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <button type="button" class="back-btn" id="backBtn" aria-label="Go back" title="Go back" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+          <span>Back</span>
         </button>
         <div class="top-title">{% block page_label %}{% endblock %}</div>
         <div class="usermenu">

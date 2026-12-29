@@ -221,4 +221,50 @@
     root.querySelectorAll("[data-count], .count").forEach(countUp);
     tagSeverityRows();
   };
+
+  /* Back button: go to the previous page. Hidden when there is nowhere to go
+     back to (a fresh tab with no history). */
+  (function () {
+    var back = document.getElementById("backBtn");
+    if (!back) return;
+    if (window.history.length > 1) back.hidden = false;
+    back.addEventListener("click", function () { window.history.back(); });
+  })();
+
+  /* Sidebar tab descriptions: a styled tooltip next to the hovered or focused
+     tab, appended to the body so the sidebar's scroll never clips it. Falls
+     back to the native title tooltip when scripting is off. */
+  (function () {
+    var links = document.querySelectorAll(".side-link[data-tip]");
+    if (!links.length) return;
+    var tip = document.createElement("div");
+    tip.className = "nav-tip";
+    tip.setAttribute("role", "tooltip");
+    tip.hidden = true;
+    document.body.appendChild(tip);
+    var current = null;
+
+    function show(link) {
+      current = link;
+      var label = (link.querySelector(".side-label") || {}).textContent || "";
+      tip.innerHTML = "";
+      var b = document.createElement("b"); b.textContent = label.trim();
+      var d = document.createElement("span"); d.textContent = link.getAttribute("data-tip");
+      tip.appendChild(b); tip.appendChild(d);
+      tip.hidden = false;
+      var r = link.getBoundingClientRect();
+      tip.style.left = Math.round(r.right + 10) + "px";
+      tip.style.top = Math.round(r.top + r.height / 2) + "px";
+    }
+    function hide(link) { if (current === link) { tip.hidden = true; current = null; } }
+
+    links.forEach(function (link) {
+      link.removeAttribute("title"); // avoid the native tooltip doubling up
+      link.addEventListener("mouseenter", function () { show(link); });
+      link.addEventListener("mouseleave", function () { hide(link); });
+      link.addEventListener("focus", function () { show(link); });
+      link.addEventListener("blur", function () { hide(link); });
+    });
+    window.addEventListener("scroll", function () { tip.hidden = true; current = null; }, true);
+  })();
 })();
