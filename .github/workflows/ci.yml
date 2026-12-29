@@ -62,3 +62,7 @@ jobs:
       - name: Run the alert presentation integration test
         working-directory: app
         run: python test_alerts.py
+
+      - name: Run the live operations overview test
+        working-directory: app
+        run: python test_liveops.py

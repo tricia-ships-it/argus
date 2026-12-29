@@ -229,6 +229,28 @@ format with the scan output attached as evidence and the limitation noting what
 was not scanned. The engagement report includes a scan coverage summary of which
 stages ran for each target, which were skipped or blocked, and when.
 
+## The overview
+
+The dashboard is the home screen and a live read of where things stand. Four
+headline tiles show the open alerts, the critical ones right now, the events seen
+in the last 24 hours and the number of assets currently at risk, each with a small
+trend line and a change against the previous day. Every tile is a link straight to
+the page behind it.
+
+At the centre is the live threat view: a radar that places your assets on two
+rings by criticality, lights up and labels the ones under an open alert, and draws
+each incoming threat as it arrives, colour-coded by severity, with blocked ones
+stopping short at the perimeter. Quiet assets sit as small dim dots you can hover
+to name, and an All / Active toggle hides the quiet ones when you want to focus.
+Beside it, an event stream scrolls the most recent activity and a priority queue
+lists the worst open alerts with their technique tag, confidence and status.
+
+Below that the programme view continues: risk posture, remediation status, what
+needs attention first, and a summary of assets, threat intel, phishing and scans.
+Everything is read from the live database, there are no outside lookups, and the
+whole page works in both the dark and light themes. Motion eases off automatically
+for anyone who has reduced motion turned on.
+
 ## Collecting logs (the SIEM)
 
 Argus can act as a small SIEM: collect logs from your network, raise alerts from
