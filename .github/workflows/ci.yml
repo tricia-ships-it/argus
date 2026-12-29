@@ -38,7 +38,7 @@ jobs:
         working-directory: app
         run: |
           set -e
-          for m in cvss phishing delivery sending scanner_checks asset_classify compliance siem siem_listener engagement scanflow scanrunner; do
+          for m in cvss phishing delivery sending scanner_checks asset_classify compliance siem siem_listener engagement roe_extract scanflow scanrunner; do
             echo "== $m =="
             python $m.py
           done
@@ -58,3 +58,7 @@ jobs:
       - name: Run the account recovery self-test
         working-directory: app
         run: python test_reset.py
+
+      - name: Run the RoE prefill integration test
+        working-directory: app
+        run: python test_roe_prefill.py

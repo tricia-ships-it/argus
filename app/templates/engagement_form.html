@@ -1,18 +1,38 @@
 {% extends "base.html" %}
 {% block title %}{{ 'New engagement' if is_new else 'Edit engagement' }} · Argus{% endblock %}
 {% block body %}
+{% set hl = highlight or [] %}
 
 <div class="crumb"><a href="{{ url_for('engagements_list') }}">Engagements</a> <span>/</span> <span>{{ 'New' if is_new else e.name }}</span></div>
 
 <h1>{{ 'New engagement' if is_new else 'Rules of Engagement' }}</h1>
-<p class="lede">Set the authorisation, objective and conduct rules for this test. Scope assets, emergency contacts and the signed document are added on the engagement page after you save.</p>
+<p class="lede">Set the authorisation, objective and conduct rules for this test.{% if is_new %} Have a signed RoE already? Upload it below and Argus will fill in what it can.{% else %} Scope assets, emergency contacts and the signed document are managed on the engagement page.{% endif %}</p>
+
+{% if is_new %}
+<form class="panel roe-prefill" method="post" action="{{ url_for('engagement_prefill') }}" enctype="multipart/form-data">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <h2>Prefill from a signed document</h2>
+  <p class="subhead">Upload the signed Rules of Engagement (PDF, Word or text), or paste the text. Argus reads it, fills the form, and highlights anything it could not find. Nothing is saved until you create the engagement.</p>
+  <div class="roe-prefill-row">
+    <input type="file" name="roe_file" accept=".pdf,.docx,.txt,.text,.md,.log,.csv">
+    <button class="btn" type="submit">Read document</button>
+  </div>
+  <div class="field full"><label>Or paste the text</label><textarea name="roe_text" rows="4" placeholder="Paste the Rules of Engagement text here if you do not have a file to upload">{{ roe_text or '' }}</textarea></div>
+</form>
+{% endif %}
+
+{% if prefill %}
+<div class="roe-banner">
+  <strong>Review what was read.</strong> The fields below are filled from your document. Anything highlighted was not found or needs checking, including the exact times on the test window. Fill those in, then create the engagement.
+</div>
+{% endif %}
 
 <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
 
   <div class="panel">
     <h2>Name</h2>
     <div class="form-grid">
-      <div class="field full"><label>Engagement name</label><input name="name" value="{{ e.name or '' }}" required placeholder="e.g. Q1 external network test"></div>
+      <div class="field full {{ 'needs-review' if 'name' in hl }}"><label>Engagement name</label><input name="name" value="{{ e.name or '' }}" required placeholder="e.g. Q1 external network test"></div>
     </div>
   </div>
 
@@ -20,8 +40,8 @@
     <h2>Authorisation</h2>
     <p class="subhead">Who authorised the test, and the paperwork behind it.</p>
     <div class="form-grid">
-      <div class="field"><label>Owner / approved by</label><input name="approved_by" value="{{ e.approved_by or '' }}" placeholder="Name and role"></div>
-      <div class="field"><label>Approval date</label><input type="date" name="approval_date" value="{{ e.approval_date or '' }}"></div>
+      <div class="field {{ 'needs-review' if 'approved_by' in hl }}"><label>Owner / approved by</label><input name="approved_by" value="{{ e.approved_by or '' }}" placeholder="Name and role"></div>
+      <div class="field {{ 'needs-review' if 'approval_date' in hl }}"><label>Approval date</label><input type="date" name="approval_date" value="{{ e.approval_date or '' }}"></div>
       <div class="field"><label>Approval reference</label><input name="approval_ref" value="{{ e.approval_ref or '' }}" placeholder="Ticket or document number"></div>
     </div>
   </div>
@@ -29,18 +49,26 @@
   <div class="panel">
     <h2>Objective and scope</h2>
     <div class="form-grid">
-      <div class="field full"><label>Goal</label><textarea name="goal" placeholder="One clear question the test must answer">{{ e.goal or '' }}</textarea></div>
+      <div class="field full {{ 'needs-review' if 'goal' in hl }}"><label>Goal</label><textarea name="goal" placeholder="One clear question the test must answer">{{ e.goal or '' }}</textarea></div>
       <div class="field full"><label>Allowed techniques</label><textarea name="allowed_techniques" placeholder="e.g. scanning, exploitation, credential testing">{{ e.allowed_techniques or '' }}</textarea></div>
       <div class="field full"><label>Banned techniques</label><textarea name="banned_techniques" placeholder="e.g. denial of service, social engineering, data exfiltration">{{ e.banned_techniques or '' }}</textarea></div>
     </div>
+    {% if is_new %}
+    <div class="form-grid">
+      <div class="field full {{ 'needs-review' if scope_missing }}"><label>In-scope targets <span class="muted">(one per line)</span></label><textarea name="scope_in" rows="3" placeholder="10.10.1.0/24&#10;web01.example.local">{{ scope_in_text or '' }}</textarea></div>
+      <div class="field full"><label>Out-of-scope targets <span class="muted">(one per line)</span></label><textarea name="scope_out" rows="2" placeholder="10.10.2.0/24">{{ scope_out_text or '' }}</textarea></div>
+    </div>
+    <p class="note">Targets that match a host in your inventory are linked to it automatically. You can refine scope on the engagement page after saving.</p>
+    {% else %}
     <p class="note">In-scope and out-of-scope assets are managed on the engagement page so they can link to the inventory.</p>
+    {% endif %}
   </div>
 
   <div class="panel">
     <h2>Conduct</h2>
     <div class="form-grid">
-      <div class="field"><label>Test window start</label><input type="datetime-local" name="window_start" value="{{ e.window_start or '' }}"></div>
-      <div class="field"><label>Test window end</label><input type="datetime-local" name="window_end" value="{{ e.window_end or '' }}"></div>
+      <div class="field {{ 'needs-review' if 'window_start' in hl }}"><label>Test window start</label><input type="datetime-local" name="window_start" value="{{ e.window_start or '' }}"></div>
+      <div class="field {{ 'needs-review' if 'window_end' in hl }}"><label>Test window end</label><input type="datetime-local" name="window_end" value="{{ e.window_end or '' }}"></div>
       <div class="field full"><label>Allowed testing hours and blackout windows</label><textarea name="allowed_hours" placeholder="e.g. weekdays 20:00 to 06:00. Freeze during month-end close.">{{ e.allowed_hours or '' }}</textarea></div>
       <div class="field"><label>Testing hours start <span class="muted">(enforced)</span></label><input type="time" name="test_hours_start" value="{{ e.test_hours_start or '' }}"></div>
       <div class="field"><label>Testing hours end <span class="muted">(enforced)</span></label><input type="time" name="test_hours_end" value="{{ e.test_hours_end or '' }}"></div>
@@ -60,7 +88,7 @@
       <div class="field full"><label>Blackout windows</label><textarea name="blackout_windows" placeholder="Change freezes, peak hours, dates to avoid">{{ e.blackout_windows or '' }}</textarea></div>
       <div class="field full"><label>Tester source IPs</label><textarea name="tester_ips" placeholder="So the SOC can tell the test apart from a real attack">{{ e.tester_ips or '' }}</textarea></div>
       <div class="field full"><label>Test accounts</label><textarea name="test_accounts" placeholder="Accounts the testers will use">{{ e.test_accounts or '' }}</textarea></div>
-      <div class="field full"><label>Stop condition</label><textarea name="stop_condition" placeholder="When testing must stop">{{ e.stop_condition or '' }}</textarea></div>
+      <div class="field full {{ 'needs-review' if 'stop_condition' in hl }}"><label>Stop condition</label><textarea name="stop_condition" placeholder="When testing must stop">{{ e.stop_condition or '' }}</textarea></div>
       <div class="field full"><label>Abort procedure</label><textarea name="abort_procedure" placeholder="What to do if something breaks">{{ e.abort_procedure or '' }}</textarea></div>
       <div class="field">
         <label>Critical finding handling</label>
@@ -71,6 +99,17 @@
       <div class="field full"><label>Data handling</label><textarea name="data_handling" placeholder="How any sensitive data encountered must be treated and stored">{{ e.data_handling or '' }}</textarea></div>
     </div>
   </div>
+
+  {% if is_new %}
+  <div class="panel">
+    <h2>Emergency contacts</h2>
+    <p class="subhead">One per line, as name, role, phone. Add " | tester" at the end of a line for someone on the testing side.</p>
+    <div class="form-grid">
+      <div class="field full {{ 'needs-review' if contacts_missing }}"><label>Contacts</label><textarea name="contacts_text" rows="3" placeholder="Ama Owusu, SOC Lead, +233 20 123 4567&#10;Tunde Bello, Lead Tester, +234 80 9988 7766 | tester">{{ contacts_text or '' }}</textarea></div>
+    </div>
+    <p class="note">You can add, edit or remove contacts on the engagement page after saving.</p>
+  </div>
+  {% endif %}
 
   <div class="form-actions">
     <button class="btn primary" type="submit">{{ 'Create engagement' if is_new else 'Save changes' }}</button>
