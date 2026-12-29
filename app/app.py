@@ -1233,7 +1233,8 @@ def _is_overdue(r):
 @app.route("/dashboard")
 @auth.login_required
 def dashboard():
-    return render_template("dashboard.html", m=_overview_metrics(get_db()))
+    db = get_db()
+    return render_template("dashboard.html", m=_overview_metrics(db), lo=_live_ops(db))
 
 
 @app.route("/dashboard/data")
@@ -1472,6 +1473,160 @@ def _overview_metrics(db):
                      "last_name": last_camp["name"] if last_camp else None,
                      "last_status": last_camp["status"] if last_camp else None},
         "activity": [dict(a) for a in acts],
+    }
+
+
+def _short_age(iso):
+    """A compact 'how long ago' string for an ISO timestamp, or '' if unknown."""
+    if not iso:
+        return ""
+    try:
+        t = datetime.fromisoformat(iso)
+    except (ValueError, TypeError):
+        return ""
+    secs = max(0, (datetime.now() - t).total_seconds())
+    if secs < 90:
+        return "just now"
+    mins = int(secs // 60)
+    if mins < 60:
+        return f"{mins} min ago"
+    hrs = mins // 60
+    if hrs < 48:
+        return f"{hrs} h ago"
+    return f"{hrs // 24} d ago"
+
+
+def _live_ops(db):
+    """Everything the live operations overview shows, read straight from the
+    database so the page is an honest picture of the current state: the four
+    headline tiles, the attack-surface radar, the event stream and the priority
+    alert queue. No live lookups, no invented numbers."""
+    def scalar(sql, params=()):
+        row = db.execute(sql, params).fetchone()
+        return row[0] if row else 0
+
+    now = datetime.now()
+    day_ago = (now - timedelta(hours=24)).isoformat(timespec="seconds")
+    two_day_ago = (now - timedelta(hours=48)).isoformat(timespec="seconds")
+    hour_ago = (now - timedelta(hours=1)).isoformat(timespec="seconds")
+    open_clause = "status IN ('New','Investigating','Contained')"
+    sev_rank = {"Critical": 4, "High": 3, "Medium": 2, "Low": 1, "Info": 0, "Information": 0}
+
+    open_alerts = scalar(f"SELECT COUNT(*) FROM siem_alert WHERE {open_clause}")
+    crit_now = scalar(f"SELECT COUNT(*) FROM siem_alert WHERE {open_clause} AND severity='Critical'")
+    high_now = scalar(f"SELECT COUNT(*) FROM siem_alert WHERE {open_clause} AND severity='High'")
+    new_24h = scalar("SELECT COUNT(*) FROM siem_alert WHERE first_seen >= ?", (day_ago,))
+
+    events_total = scalar("SELECT COUNT(*) FROM siem_event")
+    events_24h = scalar("SELECT COUNT(*) FROM siem_event WHERE ts >= ?", (day_ago,))
+    events_prev = scalar("SELECT COUNT(*) FROM siem_event WHERE ts >= ? AND ts < ?",
+                         (two_day_ago, day_ago))
+    events_1h = scalar("SELECT COUNT(*) FROM siem_event WHERE ts >= ?", (hour_ago,))
+    ev_delta = round(100 * (events_24h - events_prev) / events_prev) if events_prev else None
+    ev_rate = round(events_1h / 60.0, 1) if events_1h else 0
+
+    assets_total = scalar("SELECT COUNT(*) FROM assets")
+    assets_at_risk = scalar(
+        f"SELECT COUNT(DISTINCT asset_id) FROM siem_alert WHERE {open_clause} AND asset_id IS NOT NULL")
+    oldest_crit = db.execute(
+        f"SELECT first_seen FROM siem_alert WHERE {open_clause} AND severity='Critical' "
+        "ORDER BY first_seen ASC LIMIT 1").fetchone()
+
+    def day_series(sql, params=(), days=14):
+        counts = {r[0]: r[1] for r in db.execute(sql, params).fetchall()}
+        return [counts.get((now - timedelta(days=i)).date().isoformat(), 0)
+                for i in range(days - 1, -1, -1)]
+
+    sparks = {
+        "open": day_series("SELECT substr(first_seen,1,10) d, COUNT(*) FROM siem_alert "
+                           "WHERE first_seen != '' GROUP BY d"),
+        "critical": day_series("SELECT substr(first_seen,1,10) d, COUNT(*) FROM siem_alert "
+                               "WHERE severity='Critical' AND first_seen != '' GROUP BY d"),
+        "events": day_series("SELECT substr(ts,1,10) d, COUNT(*) FROM siem_event "
+                             "WHERE ts != '' GROUP BY d"),
+        "assets": day_series("SELECT substr(first_seen,1,10) d, COUNT(DISTINCT asset_id) "
+                             "FROM siem_alert WHERE asset_id IS NOT NULL AND first_seen != '' GROUP BY d"),
+    }
+
+    # worst open severity per asset, for colouring the live nodes on the radar
+    worst = {}
+    for aid, sev in db.execute(
+            f"SELECT asset_id, severity FROM siem_alert WHERE {open_clause} AND asset_id IS NOT NULL"):
+        if sev_rank.get(sev, 0) >= sev_rank.get(worst.get(aid), -1):
+            worst[aid] = sev
+
+    asset_rows = db.execute(
+        "SELECT id, ip, hostname, criticality FROM assets ORDER BY id").fetchall()
+    names = {}
+    radar = []
+    for r in asset_rows:
+        nm = r["hostname"] or r["ip"] or f"asset {r['id']}"
+        names[r["id"]] = nm
+        crit = (r["criticality"] or "").strip().lower()
+        radar.append({
+            "name": nm,
+            "tier": 0 if crit in ("critical", "high") else 1,
+            "active": r["id"] in worst,
+            "sev": worst.get(r["id"], ""),
+        })
+    # keep the radar legible: all live assets, plus quiet ones up to a ceiling
+    if len(radar) > 90:
+        live = [a for a in radar if a["active"]]
+        quiet = [a for a in radar if not a["active"]][: max(0, 90 - len(live))]
+        radar = live + quiet
+
+    events = []
+    for e in db.execute(
+            "SELECT ts, source_host, source_ip, message, severity FROM siem_event "
+            "ORDER BY id DESC LIMIT 14").fetchall():
+        events.append({
+            "time": (e["ts"] or "")[11:19],
+            "host": e["source_host"] or e["source_ip"] or "unknown",
+            "msg": e["message"] or "",
+            "sev": e["severity"] or "Info",
+        })
+
+    priority = []
+    for a in db.execute(
+            f"SELECT id, title, severity, status, mitre, confidence, source_ip, source_host, "
+            f"asset_id, count, last_seen FROM siem_alert WHERE {open_clause} "
+            "ORDER BY CASE severity WHEN 'Critical' THEN 0 WHEN 'High' THEN 1 "
+            "WHEN 'Medium' THEN 2 WHEN 'Low' THEN 3 ELSE 4 END, last_seen DESC LIMIT 6").fetchall():
+        src = a["source_ip"] or a["source_host"] or ""
+        asset_nm = names.get(a["asset_id"], "")
+        where = " · ".join([p for p in (src, asset_nm) if p])
+        priority.append({
+            "id": a["id"], "title": a["title"] or "Alert", "severity": a["severity"] or "Info",
+            "status": a["status"], "mitre": (a["mitre"] or "").split(" ")[0],
+            "confidence": a["confidence"], "where": where, "count": a["count"] or 1,
+        })
+
+    if crit_now >= 3:
+        level = ("Critical", "crit")
+    elif crit_now or high_now >= 2:
+        level = ("Elevated", "high")
+    elif open_alerts:
+        level = ("Guarded", "med")
+    else:
+        level = ("Steady", "low")
+
+    return {
+        "tiles": {
+            "open": open_alerts, "open_sub": f"{crit_now} critical · {high_now} high",
+            "open_delta": new_24h,
+            "critical": crit_now,
+            "critical_sub": ("oldest " + _short_age(oldest_crit["first_seen"]))
+            if oldest_crit else "none open",
+            "events_24h": events_24h, "events_total": events_total, "events_delta": ev_delta,
+            "at_risk": assets_at_risk, "assets_total": assets_total,
+        },
+        "rate": ev_rate,
+        "level": level[0], "level_class": level[1],
+        "sparks": sparks,
+        "radar": radar,
+        "events": events,
+        "priority": priority,
+        "has_data": bool(assets_total or open_alerts or events_total),
     }
 
 
